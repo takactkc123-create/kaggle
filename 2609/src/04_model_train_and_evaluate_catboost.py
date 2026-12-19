@@ -28,8 +28,8 @@ from common import ID, encode_target, load_data, make_folds, save_importance, sa
 fe = importlib.import_module("03_feature_engineering_catboost")
 
 
-# コマンドライン引数を読む
-def parse_args() -> argparse.Namespace:
+# コマンドライン引数の定義を作る
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser()
     p.add_argument("--folds", type=int, default=5, help="実際に学習する fold 数(分け方は常に 5)")
     p.add_argument("--iters", type=int, default=0, help="0 = CatBoost の既定(1000)")
@@ -51,7 +51,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--tag", default="", help="結果の表示に付けるラベル")
     p.add_argument("--out-suffix", default="",
                    help="成果物のファイル名の接尾辞。例 '_d5' -> oof/oof_catboost_d5.npy(既定は本番の名前)")
-    return p.parse_args()
+    return p
 
 
 # fold によらない部分(生の列・digit・Smooth Keys・catify)を作る
@@ -82,18 +82,9 @@ def fold_matrices(prep, y: np.ndarray, tr_idx, va_idx):
     return X_tr[feats], X_va[feats], X_te[feats], feats, cats
 
 
-# CatBoost を 5-fold で学習・評価し、成果物を保存する
-def main() -> None:
-    args = parse_args()
-    t0 = time.time()
-    train, test = load_data()
-    if args.rows and args.rows < len(train):
-        train = train.sample(n=args.rows, random_state=42).reset_index(drop=True)
-    y = encode_target(train).to_numpy()
-
-    prep = prepare(train, test)
-    print(f"[{args.tag or 'catboost'}] rows={len(train)} te_keys={len(prep[4])}")
-
+# 引数のとおりに設定した、学習前の CatBoost を作る
+def make_model(args, cols, cats):
+    """cols は学習に使う列名、cats はそのうちのカテゴリ列(ビン数を、列の位置で指定するため)。feature_importance.py からも使う。"""
     params = dict(random_state=42, verbose=False, allow_writing_files=False)
     if args.iters:
         params["iterations"] = args.iters
@@ -116,6 +107,27 @@ def main() -> None:
     if args.subsample:
         params["bootstrap_type"] = "Bernoulli"
         params["subsample"] = args.subsample
+    if args.hc_border:
+        # 年収・通勤距離とその Target Encoding の列だけ、ビン数を上げる
+        targets = set(fe.HIGHCARD_NUM_COLS) | {f"te{tag}_{c}" for c in fe.HIGHCARD_NUM_COLS
+                                               for tag in ("", "10", "20", "100")}
+        params["per_float_feature_quantization"] = [
+            f"{i}:border_count={args.hc_border}" for i, name in enumerate(cols)
+            if name in targets and name not in cats]
+    return CatBoostClassifier(**params)
+
+
+# CatBoost を 5-fold で学習・評価し、成果物を保存する
+def main() -> None:
+    args = build_parser().parse_args()
+    t0 = time.time()
+    train, test = load_data()
+    if args.rows and args.rows < len(train):
+        train = train.sample(n=args.rows, random_state=42).reset_index(drop=True)
+    y = encode_target(train).to_numpy()
+
+    prep = prepare(train, test)
+    print(f"[{args.tag or 'catboost'}] rows={len(train)} te_keys={len(prep[4])}")
 
     # 分け方は全モデル共通で常に 5。--folds は、そのうち何 fold を学習するかだけを決める
     splits = make_folds(y)[: args.folds]
@@ -127,22 +139,13 @@ def main() -> None:
         X_tr, X_va, X_te, feats, cats = fold_matrices(prep, y, tr_idx, va_idx)
         used_features = feats
 
-        fold_params = dict(params)
-        if args.hc_border:
-            # 年収・通勤距離とその Target Encoding の列だけ、ビン数を上げる(列の位置で指定する)
-            targets = set(fe.HIGHCARD_NUM_COLS) | {f"te{tag}_{c}" for c in fe.HIGHCARD_NUM_COLS
-                                                   for tag in ("", "10", "20", "100")}
-            fold_params["per_float_feature_quantization"] = [
-                f"{i}:border_count={args.hc_border}" for i, name in enumerate(feats)
-                if name in targets and name not in cats]
-
         if args.dump_features:
             catalog = importlib.import_module("03_feature_engineering_AllCatalog")
             catalog.dump(args.tag or "catboost", "CatBoost", feats, cat_features=cats,
                                  note="本番の構成(fe.te_plan())")
             return
 
-        model = CatBoostClassifier(**fold_params)
+        model = make_model(args, feats, cats)
         model.fit(X_tr, y[tr_idx], cat_features=cats)
 
         oof_pred[va_idx] = model.predict_proba(X_va)[:, 1]

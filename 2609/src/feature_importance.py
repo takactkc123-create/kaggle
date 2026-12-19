@@ -1,6 +1,6 @@
 """Feature importance(特徴量の重要度)を確かめる補助スクリプト。
 
-本番と同じ特徴量(04 の prepare / fold_matrices)とパラメータ(05 の FIXED)で **fold 1 だけ**を学習し直し、
+本番と同じ特徴量(04 の prepare / fold_matrices)とモデル(04 の make_model に 05 の FIXED を渡す)で **fold 1 だけ**を学習し直し、
 重要度の上位の列を print する。本番の fold 1 のモデルと同じものができる(学習の手順・乱数の種が同じため)。
 
 - 重要度は gain(その列での分割が、損失をどれだけ減らしたか)の割合(%)。CatBoost は同じ考え方の
@@ -33,20 +33,6 @@ warnings.filterwarnings("ignore", message="The argument 'eval_set' is deprecated
 MODELS = ("lgbm", "xgb", "catboost")
 
 
-# 05 の FIXED(本番の引数の並び)を {引数: 値} にする。値を取らない引数は True、--set-param は key=value をほどく
-def fixed_args(model):
-    args, out, i = importlib.import_module("05_hyperparameter_tuning").FIXED[model], {}, 0
-    while i < len(args):
-        flag = args[i]
-        has_val = i + 1 < len(args) and not args[i + 1].startswith("--")
-        val = args[i + 1] if has_val else True
-        if flag == "--set-param":
-            flag, val = val.split("=")
-        out[flag] = val
-        i += 2 if has_val else 1
-    return out
-
-
 # fold 1 の学習行・検証行の行列を、本番(04)と同じ関数で作る
 def fold1_matrices(model, train, test, y, tr_idx, va_idx):
     m04 = importlib.import_module(f"04_model_train_and_evaluate_{model}")
@@ -62,41 +48,25 @@ def fold1_matrices(model, train, test, y, tr_idx, va_idx):
 
 # fold 1 を本番と同じパラメータで学習し、列ごとの重要度(割合)を返す
 def importance_of(model, X_tr, y_tr, X_va, y_va, cats):
-    f = fixed_args(model)
+    m04 = importlib.import_module(f"04_model_train_and_evaluate_{model}")
+    args = m04.build_parser().parse_args(importlib.import_module("05_hyperparameter_tuning").FIXED[model])
+    cols = list(X_tr.columns)
     if model == "lgbm":
-        from lightgbm import LGBMClassifier, early_stopping, log_evaluation
-        clf = LGBMClassifier(random_state=42, verbosity=-1, n_estimators=int(f["--n_estimators"]),
-                             learning_rate=float(f["--learning_rate"]), num_leaves=31, max_bin=int(f["--max_bin"]),
-                             n_jobs=int(f["--n_jobs"]), colsample_bytree=float(f["--feature_fraction"]),
-                             max_depth=int(f["--max_depth"]), importance_type="gain",
-                             **({"interaction_constraints": importlib.import_module("04_model_train_and_evaluate_lgbm")
-                                 .interaction_groups(list(X_tr.columns), f["--interaction"])} if "--interaction" in f else {}))
+        from lightgbm import early_stopping, log_evaluation
+        clf = m04.make_model(args, cols).set_params(importance_type="gain")   # 既定は分割に使われた回数
         clf.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], eval_metric="auc",
-                callbacks=[early_stopping(int(f["--early_stopping"]), verbose=False), log_evaluation(0)])
+                callbacks=[early_stopping(args.early_stopping, verbose=False), log_evaluation(0)])
         imp = clf.feature_importances_
     elif model == "xgb":
-        from xgboost import XGBClassifier
-        clf = XGBClassifier(random_state=42, tree_method="hist", n_jobs=int(f["--n-jobs"]), max_bin=int(f["--max-bin"]),
-                            colsample_bytree=float(f["colsample_bytree"]), max_depth=int(f["max_depth"]),
-                            n_estimators=int(f["--n-estimators"]), learning_rate=float(f["--learning-rate"]),
-                            early_stopping_rounds=int(f["--early-stopping"]), eval_metric="auc", importance_type="gain")
+        clf = m04.make_model(args)   # 重要度の既定が gain
         clf.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
         imp = clf.feature_importances_
     else:
-        from catboost import CatBoostClassifier
-        cb = importlib.import_module("03_feature_engineering_catboost")
-        targets = set(cb.HIGHCARD_NUM_COLS) | {f"te{t}_{c}" for c in cb.HIGHCARD_NUM_COLS for t in ("", "10", "20", "100")}
-        params = dict(random_state=42, verbose=False, allow_writing_files=False, iterations=int(f["--iters"]),
-                      learning_rate=float(f["--lr"]), boosting_type="Plain", max_ctr_complexity=1,
-                      border_count=int(f["--border"]), thread_count=int(f["--threads"]),
-                      per_float_feature_quantization=[f"{i}:border_count={f['--hc-border']}"
-                                                      for i, name in enumerate(X_tr.columns)
-                                                      if name in targets and name not in cats])
-        clf = CatBoostClassifier(**params)
+        clf = m04.make_model(args, cols, cats)
         clf.fit(X_tr, y_tr, cat_features=cats)
         imp = clf.get_feature_importance()
     auc = roc_auc_score(y_va, clf.predict_proba(X_va)[:, 1])
-    share = pd.Series(np.asarray(imp, dtype="float64"), index=list(X_tr.columns))
+    share = pd.Series(np.asarray(imp, dtype="float64"), index=cols)
     return (share / share.sum() * 100).sort_values(ascending=False), auc
 
 

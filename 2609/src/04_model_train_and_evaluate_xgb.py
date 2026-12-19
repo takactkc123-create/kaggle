@@ -56,16 +56,29 @@ def fold_matrices(prep, y, tr_idx, va_idx):
     return X_tr, X_va, X_te
 
 
-# XGBoost を 5-fold で学習し、OOF 予測と test 予測を返す
-def run_cv(args):
-    train, test = load_data()
-    if args.sample < 1.0:
-        train = train.sample(frac=args.sample, random_state=42).reset_index(drop=True)
-    y = encode_target(train)
+# コマンドライン引数の定義を作る
+def build_parser():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--folds", type=int, default=5, help="実際に学習する fold 数(分け方は常に 5)")
+    ap.add_argument("--sample", type=float, default=1.0, help="スクリーニング用に train を割合で間引く")
+    ap.add_argument("--n-estimators", type=int, default=None)
+    ap.add_argument("--learning-rate", type=float, default=None)
+    ap.add_argument("--early-stopping", type=int, default=0,
+                    help="検証 fold の AUC が指定本数改善しなければ止める(0 = 使わない)")
+    ap.add_argument("--max-bin", type=int, default=None, help="XGBoost の max_bin(本番は 1024)")
+    ap.add_argument("--set-param", action="append", default=[], metavar="KEY=VALUE",
+                    help="XGBClassifier に渡す追加のパラメータ(複数回指定できる)")
+    ap.add_argument("--n-jobs", type=int, default=-1)
+    ap.add_argument("--save", action="store_true", help="提出ファイル・OOF・重要度を保存する")
+    ap.add_argument("--dump-features", action="store_true",
+                    help="学習せず、fold 1 の列名を docs/features_xgb<suffix>.json に書いて終了する")
+    ap.add_argument("--out-suffix", default="", help="成果物のファイル名の接尾辞。例 '_lr05' -> oof/oof_xgb_lr05.npy")
+    return ap
 
-    prep = prepare(train, test)
-    splits = make_folds(y)[: args.folds]
 
+# 引数のとおりに設定した、学習前の XGBoost を作る
+def make_model(args):
+    """feature_importance.py からも使う。"""
     params = dict(random_state=42, tree_method="hist", n_jobs=args.n_jobs)
     if args.max_bin is not None:
         params["max_bin"] = args.max_bin
@@ -84,6 +97,19 @@ def run_cv(args):
         # 止める本数は検証 fold で決まるので、OOF AUC はわずかに楽観的になる
         params["early_stopping_rounds"] = args.early_stopping
         params["eval_metric"] = "auc"
+    return XGBClassifier(**params)
+
+
+# XGBoost を 5-fold で学習・評価し、成果物を保存する
+def main():
+    args = build_parser().parse_args()
+    train, test = load_data()
+    if args.sample < 1.0:
+        train = train.sample(frac=args.sample, random_state=42).reset_index(drop=True)
+    y = encode_target(train)
+
+    prep = prepare(train, test)
+    splits = make_folds(y)[: args.folds]
 
     oof = np.full(len(train), np.nan)
     test_pred = np.zeros(len(test))
@@ -98,9 +124,9 @@ def run_cv(args):
             catalog.dump(f"xgb{args.out_suffix}", "XGBoost", X_tr.columns,
                                  cat_features=[c for c in X_tr.columns if str(X_tr[c].dtype) == "category"],
                                  note="本番の構成(fe.te_plan())")
-            return None
+            return
 
-        model = XGBClassifier(**params)
+        model = make_model(args)
         if args.early_stopping:
             model.fit(X_tr, y.iloc[tr_idx], eval_set=[(X_va, y.iloc[va_idx])], verbose=False)
             best_iters.append(int(model.best_iteration) + 1)
@@ -118,8 +144,9 @@ def run_cv(args):
 
     mask = ~np.isnan(oof)
     auc = roc_auc_score(y[mask], oof[mask])
-    tag = (f" lr={params.get('learning_rate', 'default')} n_est={params.get('n_estimators', 'default')}"
-           f" max_bin={params.get('max_bin', 'default')}")
+    used = model.get_params()   # 指定していない値は None
+    tag = "".join(f" {label}={used[key] if used[key] is not None else 'default'}"
+                  for label, key in (("lr", "learning_rate"), ("n_est", "n_estimators"), ("max_bin", "max_bin")))
     if best_iters:
         tag += f" best_iter_mean={np.mean(best_iters):.0f} best_iters={best_iters}"
     print(f"n_feat={len(feat_names)}  OOF AUC: {auc:.6f}  ({time.time() - t0:.0f}s, folds={len(splits)}, "
@@ -130,27 +157,6 @@ def run_cv(args):
         save_predictions(name, test[ID], oof, test_pred)
         save_importance(name, feat_names, importances,
                         title=f"XGBoost feature importance (OOF AUC {auc:.6f})", xlabel="gain (fold mean)")
-    return auc
-
-
-# 引数を読み、学習・評価・保存を行う
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--folds", type=int, default=5, help="実際に学習する fold 数(分け方は常に 5)")
-    ap.add_argument("--sample", type=float, default=1.0, help="スクリーニング用に train を割合で間引く")
-    ap.add_argument("--n-estimators", type=int, default=None)
-    ap.add_argument("--learning-rate", type=float, default=None)
-    ap.add_argument("--early-stopping", type=int, default=0,
-                    help="検証 fold の AUC が指定本数改善しなければ止める(0 = 使わない)")
-    ap.add_argument("--max-bin", type=int, default=None, help="XGBoost の max_bin(本番は 1024)")
-    ap.add_argument("--set-param", action="append", default=[], metavar="KEY=VALUE",
-                    help="XGBClassifier に渡す追加のパラメータ(複数回指定できる)")
-    ap.add_argument("--n-jobs", type=int, default=-1)
-    ap.add_argument("--save", action="store_true", help="提出ファイル・OOF・重要度を保存する")
-    ap.add_argument("--dump-features", action="store_true",
-                    help="学習せず、fold 1 の列名を docs/features_xgb<suffix>.json に書いて終了する")
-    ap.add_argument("--out-suffix", default="", help="成果物のファイル名の接尾辞。例 '_lr05' -> oof/oof_xgb_lr05.npy")
-    run_cv(ap.parse_args())
 
 
 if __name__ == "__main__":

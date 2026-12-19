@@ -93,6 +93,20 @@ def interaction_groups(cols, mode="income"):
     return [inc, [i for i in range(len(cols)) if i not in inc]]
 
 
+# 引数のとおりに設定した、学習前の LightGBM を作る
+def make_model(args, cols):
+    """cols は学習に使う列名(交互作用の制約を、列の位置で指定するため)。feature_importance.py からも使う。"""
+    params = dict(random_state=SEED, verbosity=-1, n_estimators=args.n_estimators, learning_rate=args.learning_rate,
+                  num_leaves=args.num_leaves, max_bin=args.max_bin, n_jobs=args.n_jobs)
+    if args.feature_fraction < 1.0:
+        params["colsample_bytree"] = args.feature_fraction
+    if args.max_depth > 0:
+        params["max_depth"] = args.max_depth
+    if args.interaction != "none":
+        params["interaction_constraints"] = interaction_groups(list(cols), args.interaction)
+    return LGBMClassifier(**params)
+
+
 # LightGBM を 5-fold で学習・評価し、成果物を保存する
 def main():
     args = build_parser().parse_args()
@@ -121,15 +135,7 @@ def main():
                                  note="本番の構成(fe.te_plan())")
             return
 
-        model = LGBMClassifier(
-            random_state=SEED, verbosity=-1, n_estimators=args.n_estimators, learning_rate=args.learning_rate,
-            num_leaves=args.num_leaves, max_bin=args.max_bin, n_jobs=args.n_jobs,
-            **({"colsample_bytree": args.feature_fraction} if args.feature_fraction < 1.0 else {}),
-            **({"max_depth": args.max_depth} if args.max_depth > 0 else {}),
-            **({"interaction_constraints": interaction_groups(list(X_tr.columns), args.interaction)}
-               if args.interaction != "none" else {}),
-        )
-
+        model = make_model(args, X_tr.columns)
         if args.early_stopping > 0:
             from lightgbm import early_stopping, log_evaluation
             model.fit(X_tr, y[tr_idx], eval_set=[(X_va, y[va_idx])], eval_metric="auc",
