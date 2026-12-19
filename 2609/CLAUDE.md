@@ -75,7 +75,7 @@ Kaggle コンペ [Playground Series - Season 6, Episode 9](https://www.kaggle.co
 ## 採否基準(paired DeLong 検定)
 
 **AUC を目視で比べず、`src/07_compare_predictions.py` の paired DeLong 検定で判定する。**
-fold 分割が共通なので共通のノイズが差し引きで消え、判別できる下限が 0.00015 → 0.00003 になる。
+fold 分割が共通なので共通のノイズが差し引きで消え、見分けられる差の下限が 0.00015 → 0.00003 になる。
 
 - **採用: 差分 ≥ +0.00008 かつ z ≥ 3**(単体またはアンサンブル。アンサンブルが下がらないこと)
 - hill climbing の重みも DeLong 検定で確かめてから採用する(CV +0.000009、z=+1.57 の構成は Public -0.00002 / Private -0.00001 で下がった)

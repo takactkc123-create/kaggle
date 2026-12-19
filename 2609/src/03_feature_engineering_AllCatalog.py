@@ -112,7 +112,7 @@ FUNC_STATUS = {
     # ---- 03_feature_engineering_lgbm.py (本番: 04 が te_plan() どおりに必要な列だけ作る) ----
     ("03_feature_engineering_lgbm", "make_categorical"):        (ADOPTED,  "native category として渡す"),
     ("03_feature_engineering_lgbm", "make_key_frame"):          (ADOPTED,  "TE / Count のキー生成"),
-    ("03_feature_engineering_lgbm", "add_digit_features"):      (ADOPTED,  "15列(うち元の列と同じ2列は dedup で除外)"),
+    ("03_feature_engineering_lgbm", "add_digit_features"):      (ADOPTED,  "7列(年収 4・通勤距離 3)"),
     ("03_feature_engineering_lgbm", "add_smooth_keys"):         (ADOPTED,  "TEキー4本を追加 (sk)"),
     ("03_feature_engineering_lgbm", "count_encode"):            (ADOPTED,  "+0.00083"),
     ("03_feature_engineering_lgbm", "target_encode_fold"):      (ADOPTED,  "最大の改善要因"),
@@ -123,7 +123,7 @@ FUNC_STATUS = {
     ("03_feature_engineering_xgb", "as_ordinal"):               (ADOPTED,  "XGBoost の最終採用方式"),
     ("03_feature_engineering_xgb", "add_count_encoding"):       (ADOPTED,  "+0.00049"),
     ("03_feature_engineering_xgb", "digit_block"):              (SUPPORT,  "add_digit_features の内部"),
-    ("03_feature_engineering_xgb", "add_digit_features"):       (ADOPTED,  "16列 (小数第1位を含む。うち2列は dedup で除外)"),
+    ("03_feature_engineering_xgb", "add_digit_features"):       (ADOPTED,  "14列(小数第1位を含む。保有台数・環境意識は作らない)"),
     ("03_feature_engineering_xgb", "make_smooth_keys"):         (ADOPTED,  "TEキー4本を追加"),
     ("03_feature_engineering_xgb", "prepare_te_codes"):         (SUPPORT,  "TEキーの整数コード化(高速化)"),
     ("03_feature_engineering_xgb", "fit_apply_te_cv_nested_multi"): (ADOPTED, "本番の Out-of-Fold Triple TE"),

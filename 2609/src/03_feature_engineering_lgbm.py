@@ -33,7 +33,7 @@ def make_categorical(train: pd.DataFrame, test: pd.DataFrame, cols=None):
 
 
 def make_key_frame(train: pd.DataFrame, test: pd.DataFrame):
-    """13 列すべてを整数のキーにする。数値は丸めない(厳密値 Target Encoding のため)。"""
+    """13 列のキーを作る。数値列は丸めず値のまま(厳密値 Target Encoding のため)、カテゴリ列は整数コードにする。"""
     keys_tr = pd.DataFrame(index=train.index)
     keys_te = pd.DataFrame(index=test.index)
     for c in NUMERIC_COLS:
