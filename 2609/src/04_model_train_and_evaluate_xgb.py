@@ -125,7 +125,7 @@ def run_cv(args):
            f" max_bin={params.get('max_bin', 'default')}")
     if best_iters:
         tag += f" best_iter_mean={np.mean(best_iters):.0f} best_iters={best_iters}"
-    print(f"n_feat={len(feat_names)}  OOF AUC: {auc:.5f}  ({time.time() - t0:.0f}s, folds={len(splits)}, "
+    print(f"n_feat={len(feat_names)}  OOF AUC: {auc:.6f}  ({time.time() - t0:.0f}s, folds={len(splits)}, "
           f"sample={args.sample}){tag}", flush=True)
 
     if args.save:

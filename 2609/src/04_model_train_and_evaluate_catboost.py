@@ -31,7 +31,7 @@ fe = importlib.import_module("03_feature_engineering_catboost")
 # コマンドライン引数を読む
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser()
-    p.add_argument("--folds", type=int, default=5)
+    p.add_argument("--folds", type=int, default=5, help="実際に学習する fold 数(分け方は常に 5)")
     p.add_argument("--iters", type=int, default=0, help="0 = CatBoost の既定(1000)")
     p.add_argument("--lr", type=float, default=0.0, help="0 = CatBoost の既定")
     p.add_argument("--rows", type=int, default=0, help="スクリーニング用に train を行数で間引く(0 = すべて)")
@@ -118,12 +118,13 @@ def main() -> None:
         params["bootstrap_type"] = "Bernoulli"
         params["subsample"] = args.subsample
 
-    skf = StratifiedKFold(n_splits=args.folds, shuffle=True, random_state=42)
-    oof_pred = np.zeros(len(train))
+    # 分け方は全モデル共通で常に 5。--folds は、そのうち何 fold を学習するかだけを決める
+    splits = list(StratifiedKFold(n_splits=5, shuffle=True, random_state=42).split(train, y))[: args.folds]
+    oof_pred = np.full(len(train), np.nan)   # 学習しなかった fold の行は NaN のまま残す
     test_pred = np.zeros(len(test))
     importances, used_features = None, []
 
-    for fold, (tr_idx, va_idx) in enumerate(skf.split(train, y)):
+    for fold, (tr_idx, va_idx) in enumerate(splits):
         X_tr, X_va, X_te, feats, cats = fold_matrices(prep, y, tr_idx, va_idx)
         used_features = feats
 
@@ -147,13 +148,14 @@ def main() -> None:
 
         oof_pred[va_idx] = model.predict_proba(X_va)[:, 1]
         if args.save:
-            test_pred += model.predict_proba(X_te)[:, 1] / args.folds
+            test_pred += model.predict_proba(X_te)[:, 1] / len(splits)
         imp = model.get_feature_importance()
         importances = imp if importances is None else importances + imp
         print(f"  fold {fold} AUC: {roc_auc_score(y[va_idx], oof_pred[va_idx]):.5f}  ({time.time() - t0:.0f}s)")
 
-    oof_auc = roc_auc_score(y, oof_pred)
-    print(f"RESULT\t{args.tag or 'catboost'}\tOOF AUC: {oof_auc:.5f}\tn_features={len(used_features)}\t"
+    mask = ~np.isnan(oof_pred)
+    oof_auc = roc_auc_score(y[mask], oof_pred[mask])
+    print(f"RESULT\t{args.tag or 'catboost'}\tOOF AUC: {oof_auc:.6f}\tn_features={len(used_features)}\t"
           f"{time.time() - t0:.0f}s")
 
     if args.save:
@@ -168,7 +170,7 @@ def main() -> None:
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
 
-        imp = importances / args.folds
+        imp = importances / len(splits)
         order = np.argsort(imp)
         names = [used_features[i] for i in order]
         fig, ax = plt.subplots(figsize=(9, max(5, 0.28 * len(names))))

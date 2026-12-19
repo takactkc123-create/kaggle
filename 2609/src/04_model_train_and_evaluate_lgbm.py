@@ -156,7 +156,7 @@ def main():
     test_pred /= max(n_used, 1)
     bi = f" best_iters={best_iters} median_best={int(np.median(best_iters))}" if best_iters else ""
     print(f"folds={n_used} n_feat={len(feat_names)} max_bin={args.max_bin} lr={args.learning_rate} "
-          f"n_est={args.n_estimators} es={args.early_stopping} OOF_AUC={auc:.5f} time={time.time() - t0:.0f}s{bi}",
+          f"n_est={args.n_estimators} es={args.early_stopping} OOF_AUC={auc:.6f} time={time.time() - t0:.0f}s{bi}",
           flush=True)
 
     if args.save:

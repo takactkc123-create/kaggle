@@ -59,7 +59,7 @@ EV(電気自動車)を購入するか(`Will_Buy_EV`: Yes/No)を予測する二�
 | ③ | Feature Engineering(特徴量エンジニアリング) | EDAで可視化した内容から仮説を作り、モデル精度向上を狙った新しい特徴量を作成する関数を定義する工程(実行は ④で実施) | `03_feature_engineering` ※ | 関数定義のみ |
 | ④ | Model Train and Evaluate(モデルの学習と評価) | ③ で作成した特徴量でモデルを学習・評価し、予測を保存する工程 | `04_model_train_and_evaluate` ※ | `oof/` `submit/` `importance/` |
 | ⑤ | Hyperparameter Tuning(ハイパーパラメータ調整) | 04 のパラメータ設定値を探索し、スコア向上のベストパラメータを決定する工程 | `05_hyperparameter_tuning` | `docs/hyperparameter_tuning_results.csv` |
-| ⑥ | Ensemble(アンサンブル) | 複数のモデルを組み合わせ、単体モデルより高い精度を出すための工程 | 本番: `06_ensemble_hill_climbing.py`<br>説明: `06_ensemble.ipynb` | `submit/submission_hillclimb.csv` |
+| ⑥ | Ensemble(アンサンブル) | 複数のモデルを組み合わせ、単体モデルより高い精度を出すための工程 | 本番: `06_ensemble_hill_climbing.py`<br>説明: `06_ensemble.ipynb` | `submit/submission_ensemble.csv` |
 | ⑦ | Paired DeLong Test(対応のある DeLong 検定) | 特徴量エンジニアリング等、データを加工した際の AUC の差が偶然かを判定し、採用するか否かを決める工程 | 本番: `07_compare_predictions.py`<br>説明: `06_ensemble.ipynb` に含む | 採否判定のみ |
 | — | 補助 | 関数の採否表(`FUNC_STATUS`)、列名の JSON 出力、不採用の関数の記録。学習には関わらない | 本番: `03_feature_engineering_AllCatalog.py`<br>説明: `03_feature_engineering.ipynb` の 03-7 章 | — |
 | — | 補助 | Feature Importance(特徴量の重要度)の上位の列。本番の成果物には書き込まない | 本番: `feature_importance.py`<br>説明: `04_model_train_and_evaluate.ipynb` の 04-7 章 | — |
@@ -130,6 +130,8 @@ EDA の仮説から、モデルが学びやすい形の特徴量を作る関数�
 
 詳細は [notebooks/04_model_train_and_evaluate.ipynb](notebooks/04_model_train_and_evaluate.ipynb)(本番の OOF との一致の確認、04-7 で Feature Importance)。実行コマンドは「[セットアップ](#セットアップクローンから再現まで)」
 
+> **出典**: RealMLP のモデル本体・設定・前処理は、yekenot の公開ノートブック [PS|S6|E9: RealMLP · PyTorch](https://www.kaggle.com/code/yekenot/ps-s6-e9-realmlp-pytorch)([Apache License 2.0](licenses/Apache-2.0.txt))を元にしている。対象は `src/03_feature_engineering_realmlp.py` と `src/04_model_train_and_evaluate_realmlp.py`。fold 分割を全モデル共通のものにそろえ、特徴量の一部を変更して学習し直した。
+
 ---
 ## ⑤ Hyperparameter Tuning(ハイパーパラメータ調整)
 
@@ -159,12 +161,13 @@ EDA の仮説から、モデルが学びやすい形の特徴量を作る関数�
 複数のモデルの予測を組み合わせ、1つのモデルでの実行より高い精度を出すための工程。
 
 - 最終構成は LightGBM・XGBoost・RealMLP を 1/3 ずつ順位平均(CatBoost は重み 0)。CV 0.946310 / Private 0.94543
-- 混ぜ方は hill climbing(足すと OOF AUC が最も上がる候補を1つずつ選ぶ方法)で決め、重みは ⑦ で有意性を確認。GBDT 同士(`LightGBM`,`XGBoost`,`CatBoost`)は相関 0.993〜0.999 と同質で、仕組みの違う ニューラルネットワーク(`RealMLP`) が多様性を補った
-- `src/06_ensemble_hill_climbing.py` は `oof/` の予測をすべて候補にするため、不採用の予測は `experiments_rejected/` に移して候補から外す
+- この構成に CatBoost や派生モデルを加える案も試したが、⑦ の採用基準を超えるものがなく、1/3 ずつのまま最終提出とした。最終の予測で hill climbing をやり直しても(LightGBM 3・RealMLP 2・XGBoost 1 の比)、差は +0.000009 で基準に届かない
+- GBDT 同士(`LightGBM`,`XGBoost`,`CatBoost`)は相関 0.993〜0.999 と同質で、仕組みの違う ニューラルネットワーク(`RealMLP`) が多様性を補った
+- `src/06_ensemble_hill_climbing.py` は、既定では最終構成で提出ファイルを作る。`--search` を付けると hill climbing で混ぜ方を探し、最終構成との差を検定する(提出ファイルは作らない)
 
 (補足)
 - **hill climbing とは**: 今のアンサンブルに足すと OOF AUC が最も上がる候補を1つずつ選び(同じモデルを何度選んでもよい)、どれを足しても上がらなくなったら止める方法
-- **採用した理由**: 重みの組み合わせを総当たりで試すより計算が速く、単体では弱くても他と違う予測をするモデルを自然に拾えるため
+- **この方法で探した理由**: 重みの組み合わせを総当たりで試すより計算が速く、単体では弱くても他と違う予測をするモデルを自然に拾えるため
 
 詳細は [notebooks/06_ensemble.ipynb](notebooks/06_ensemble.ipynb)
 
@@ -229,6 +232,7 @@ kaggle/                                  # リポジトリのルート(コンペ
     │   ├── fe_results_<model>.md / fe_results_all.md   # 各担当の検証記録
     │   ├── features_<model>.json        # 本番で使っている列名(--dump-features で生成)
     │   └── hyperparameter_tuning_results.csv   # ⑤ の試行ごとの記録(05 が書き、05 の --report が読む)
+    ├── licenses/Apache-2.0.txt          # RealMLP の元にした公開ノートブックのライセンス全文
     ├── .claude/agents/                  # サブエージェントの定義
     │   └── lookup-transformer-lead.md 【ignore】
     ├── .claude/skills/                  # 進め方と実験の手順(コンペに依存しない)
@@ -345,11 +349,13 @@ uv run src/feature_importance.py                       # Feature Importance の�
 uv run src/05_hyperparameter_tuning.py lgbm --estimate # ⑤ 試行一覧と所要時間の見積もりだけ表示
 uv run src/05_hyperparameter_tuning.py --report        # ⑤ これまでの結果を表示
 
+uv run src/06_ensemble_hill_climbing.py --search lgbm xgb catboost realmlp   # ⑥ 混ぜ方を探す(提出ファイルは作らない)
+
 uv run src/07_compare_predictions.py lgbm lgbm_shallow # ⑦ 2つの予測を比較
 uv run src/07_compare_predictions.py --all realmlp     # ⑦ 全候補と比較
 
 # 提出(kaggle CLI はプロジェクトの依存に含めないため uvx で一時的に実行。認証ファイル kaggle.json が必要)
-uvx kaggle competitions submit -c playground-series-s6e9 -f submit/submission_hillclimb.csv -m "<説明>"
+uvx kaggle competitions submit -c playground-series-s6e9 -f submit/submission_ensemble.csv -m "<説明>"
 ```
 
 </details>

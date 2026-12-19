@@ -4,6 +4,7 @@
   https://www.kaggle.com/code/yekenot/ps-s6-e9-realmlp-pytorch
  (RealMLP-TD: PBLD周期埋め込み + NTP線形 + 残差ブロック + n_ens 内部アンサンブル)
  モデル本体と設定はこの実装に基づく。fold 分割(全モデル共通)と特徴量の一部を変更している。
+ ライセンス全文は licenses/Apache-2.0.txt。
 
 目的:
   GBDT3種 (LGBM/XGB/CatBoost, OOF相関 0.993-0.995) に対して非相関な NN の OOF を作り、
@@ -698,7 +699,7 @@ def main():
     print(f"Fold mean : {np.mean(fold_scores):.5f}")
     if n_run == 5 and args.subsample >= 1.0:
         oof_auc = roc_auc_score(y, oof_preds)
-        print(f"\033[1mOverall OOF AUC: {oof_auc:.5f}\033[0m")
+        print(f"\033[1mOverall OOF AUC: {oof_auc:.6f}\033[0m")
     print(f"total {time.time() - t_all:.0f}s")
     print("=" * 40, flush=True)
 

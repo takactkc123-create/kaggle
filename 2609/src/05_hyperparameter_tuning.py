@@ -142,14 +142,15 @@ def build_trials(model, only=None):
     return trials
 
 
-# 成果物を本番と別名で保存させる引数を返す
+# 成果物を、本番と別の「試行名」で保存させる引数を返す
 def tag_args(model, tag):
-    """成果物を本番と別名で保存させる引数。CatBoost は保存しない(本番を上書きするため)。"""
+    """どのモデルも oof/oof_<試行名>.npy に保存させる(例: oof_xgb_hpo_d4.npy)。試行名のまま 07 に渡せる。"""
     if model == "lgbm":
         return ["--tag", tag]
-    if model == "xgb":
-        return ["--out-suffix", "_" + tag.split("_hpo_")[1]]
-    return ["--tag", tag]
+    suffix = ["--out-suffix", tag.removeprefix(model)]   # 例: xgb_hpo_d4 -> _hpo_d4
+    if model == "catboost":
+        return ["--tag", tag, "--save"] + suffix
+    return suffix
 
 
 # 試行の一覧と所要時間の見積もりを表示する
@@ -164,7 +165,7 @@ def estimate(model, trials):
     for axis, tag, extra in trials:
         print(f"{axis:18s} {tag:22s} {' '.join(extra)}")
     print("\n※ 1本ずつ順番に実行する(並列にすると CPU を取り合って完走しない)")
-    print("※ 判定は実行後に: uv run src/07_compare_predictions.py <baseline> <tag>")
+    print(f"※ 判定は実行後に: uv run src/07_compare_predictions.py {model} <試行名>")
 
 
 # 1 試行の結果を docs/hyperparameter_tuning_results.csv に追記する
@@ -179,22 +180,33 @@ def append_result(row):
 
 # 試行を 1 本ずつ 04 に渡して実行し、結果を記録する
 def run(model, trials):
+    """失敗した試行は記録せずに次へ進み、最後に一覧を表示してエラー終了する。"""
+    failed = []
     print(f"{len(trials)} 本を順番に実行する。結果は {RESULTS} に追記。\n")
     for i, (axis, tag, extra) in enumerate(trials, 1):
         cmd = ["uv", "run", SCRIPT[model]] + FIXED[model] + extra + tag_args(model, tag)
         print(f"[{i}/{len(trials)}] {tag} ... ", end="", flush=True)
         t0 = time.time()
-        out = subprocess.run(cmd, capture_output=True, text=True).stdout
+        res = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
         sec = time.time() - t0
-        m = OOF_RE.search(out)
-        auc = float(m.group(1)) if m else float("nan")
+        m = OOF_RE.search(res.stdout)
+        if res.returncode != 0 or m is None:
+            print(f"失敗(終了コード {res.returncode})。記録しません")
+            print("\n".join((res.stderr or res.stdout).strip().splitlines()[-10:]))
+            failed.append(tag)
+            continue
+        auc = float(m.group(1))
         diff = auc - BASELINE[model]
         print(f"OOF={auc:.6f}  基準差={diff:+.6f}  ({sec / 60:.1f}分)")
         append_result([
             datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), model, axis, tag,
             f"{auc:.6f}", f"{diff:+.6f}", f"{sec:.0f}", " ".join(extra),
         ])
-    print(f"\n完了。次は DeLong 検定で判定する:\n  uv run src/07_compare_predictions.py {model} --all")
+    done = [tag for _, tag, _ in trials if tag not in failed]
+    if done:
+        print(f"\n次は DeLong 検定で判定する:\n  uv run src/07_compare_predictions.py {model} {' '.join(done)}")
+    if failed:
+        raise SystemExit(f"\n失敗した試行({len(failed)} 本): {' '.join(failed)}")
 
 
 # 記録済みの結果を、基準との差の大きい順に表示する
