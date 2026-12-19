@@ -151,7 +151,6 @@ FUNC_STATUS = {
     ("03_feature_engineering_lgbm", "add_smooth_keys"):         (ADOPTED,  "TEキー4本を追加 (sk)"),
     ("03_feature_engineering_lgbm", "count_encode"):            (ADOPTED,  "+0.00083"),
     ("03_feature_engineering_lgbm", "target_encode_fold"):      (ADOPTED,  "最大の改善要因"),
-    ("03_feature_engineering_lgbm", "single_keys"):             (ADOPTED,  "te1 / cnt1 のキー集合"),
     ("03_feature_engineering_lgbm", "te_plan"):               (ADOPTED,  "本番の Target Encoding の設計(キーと平滑化)"),
     ("03_feature_engineering_lgbm", "target_encode_plan"):    (ADOPTED,  "te_plan() のとおりに Target Encoding を作る"),
 
@@ -169,13 +168,13 @@ FUNC_STATUS = {
     # ---- 03_feature_engineering_catboost.py (本番: 04 が te_plan() どおりに必要な列だけ作る) ----
     ("03_feature_engineering_catboost", "add_digits"):          (ADOPTED,  "+0.00061。既定ビン64が粗いため効いた"),
     ("03_feature_engineering_catboost", "drop_constant"):       (SUPPORT,  "定数列の除去"),
-    ("03_feature_engineering_catboost", "add_smooth_keys"):     (ADOPTED,  "TEキー4本を追加 (skeys)"),
+    ("03_feature_engineering_catboost", "add_smooth_keys"):     (ADOPTED,  "TEキー3本を追加 (skeys)"),
     ("03_feature_engineering_catboost", "target_encode"):       (ADOPTED,  "te_all + te3 (Triple smooth)"),
     ("03_feature_engineering_catboost", "cast_to_str"):         (ADOPTED,  "catify +0.00170。CatBoost 単体最大"),
     ("03_feature_engineering_catboost", "te_plan"):           (ADOPTED,  "本番の Target Encoding の設計(キーと平滑化)"),
     ("03_feature_engineering_catboost", "target_encode_plan"): (ADOPTED,  "te_plan() のとおりに Target Encoding を作る"),
 
-    # ---- 03_feature_engineering_realmlp.py (本番: 追加フラグなし) ----
+    # ---- 03_feature_engineering_realmlp.py (本番: --combo-home --te-income) ----
     ("03_feature_engineering_realmlp", "build_features"):       (ADOPTED,  "catify / ビン分割 / Smooth Keys を一括生成"),
     ("03_feature_engineering_realmlp", "load_orig"):            (ADOPTED,  "元データ由来の org_mean。アンサンブル +0.000022"),
 
@@ -426,7 +425,6 @@ INTERACTION_PAIRS_CATBOOST = [
 
 # 【不採用】意味で選んだ比・差・和の列を作る
 def add_arithmetic_meaningful_lgbm(df: pd.DataFrame) -> pd.DataFrame:
-    """Domain-meaningful ratio / diff / sum features."""
     out = pd.DataFrame(index=df.index)
     home = df["Charging_Stations_Near_Home"]
     work = df["Charging_Stations_Near_Work"]
@@ -453,12 +451,7 @@ def add_arithmetic_meaningful_lgbm(df: pd.DataFrame) -> pd.DataFrame:
 
 # 【不採用】数値列の全ペアの差・比・和の列を作る
 def add_arithmetic_all_pairs_lgbm(df: pd.DataFrame, cols=None) -> pd.DataFrame:
-    """diff / ratio / sum over every numeric pair.
-
-    `avg` for a pair is a strictly monotonic transform of `sum` (sum / 2), so
-    tree models cannot distinguish them -> only `sum` is materialised here and
-    `avg` is covered by the multi-column group means below.
-    """
+    """平均は和を 2 で割っただけで木には区別できないので、和だけを作る。"""
     cols = NUMERIC_COLS if cols is None else cols
     out = pd.DataFrame(index=df.index)
     for a, b in itertools.combinations(cols, 2):
@@ -472,7 +465,6 @@ def add_arithmetic_all_pairs_lgbm(df: pd.DataFrame, cols=None) -> pd.DataFrame:
 
 # 【不採用】標準化した数値列の行ごとの平均・標準偏差を作る
 def add_group_means_lgbm(df: pd.DataFrame) -> pd.DataFrame:
-    """avg-style aggregates over standardised numeric columns."""
     out = pd.DataFrame(index=df.index)
     z = (df[NUMERIC_COLS] - df[NUMERIC_COLS].mean()) / df[NUMERIC_COLS].std()
     out["g_avg_all"] = z.mean(axis=1).astype("float32")
@@ -501,7 +493,6 @@ def add_subsidy_products_lgbm(df: pd.DataFrame) -> pd.DataFrame:
 
 # 【不採用】2 列の交互作用キーの一覧を返す
 def pair_keys_lgbm(kind: str = "cat"):
-    """2-way interaction keys."""
     if kind == "cat":
         return [tuple(p) for p in itertools.combinations(CATEGORICAL_COLS, 2)]
     if kind == "cat_lownum":
@@ -534,19 +525,17 @@ def triple_keys_lgbm(kind: str = "cat"):
 
 # 【不採用】全列の値を連結した組み合わせのキーを作る
 def all_columns_key_lgbm():
-    """One key made of every raw column (the combination of all values in a row).
+    """全 13 列の組み合わせは train の 668,665 行すべてで異なる(2026-09-12 に確認)。
 
-    WARNING (measured 2026-09-12): the full 13-column key is **unique for every
-    single train row** (668,665 distinct keys / 668,665 rows, 100% singletons),
-    so both TE and Count degenerate to a constant. Kept only for reference -
-    use `fingerprint_key_lgbm()` subsets instead.
+    そのため Target Encoding も Count も一定の値になる。記録として残しているだけで、
+    列の部分集合を使う版は `fingerprint_key_lgbm()`。
     """
     return [tuple(NUMERIC_COLS + CATEGORICAL_COLS)]
 
 
-# fingerprint subsets that actually have repeated rows
+# 同じ組み合わせの行が複数ある、列の部分集合
 FP_SETS_LGBM = {
-    # 142,801 keys / median count 10 / only 8.8% singletons  <- the sweet spot
+    # 142,801 種類。1 種類あたりの行数は中央値 10、1 行しかないものは 8.8%
     "fp1": CATEGORICAL_COLS
     + [
         "Number_of_Cars_Owned",
@@ -554,11 +543,11 @@ FP_SETS_LGBM = {
         "Charging_Stations_Near_Work",
         "Environmental_Concern_Level",
     ],
-    # 313 keys / median count 13,652 -> full 6-way categorical interaction
+    # 313 種類。中央値 13,652 行(カテゴリ 6 列すべての組み合わせ)
     "fp2": list(CATEGORICAL_COLS),
-    # 150,264 keys / median count 8
+    # 150,264 種類。中央値 8 行
     "fp3": list(LOW_CARD_NUMERIC_LGBM),
-    # cat6 + the two binary-ish charging signals only
+    # カテゴリ 6 列 + 自宅近くのスタンド数・環境意識
     "fp4": CATEGORICAL_COLS
     + ["Charging_Stations_Near_Home", "Environmental_Concern_Level"],
 }
@@ -566,7 +555,7 @@ FP_SETS_LGBM = {
 
 # 【不採用】列の部分集合を連結したキーを作る
 def fingerprint_key_lgbm(name: str):
-    """Single multi-column key for the named fingerprint subset."""
+    """列の組は FP_SETS_LGBM から名前で選ぶ。"""
     return [tuple(FP_SETS_LGBM[name])]
 
 
@@ -582,10 +571,7 @@ def _smooth_tag_xgb(sm):
 
 # 数値列はそのまま、カテゴリ列は category 型にした基本のフレームを作る
 def make_base_xgb(train: pd.DataFrame, test: pd.DataFrame):
-    """Baseline feature frames: numeric as-is + categorical as pandas Categorical.
-
-    Mirrors 02_baseline_xgb.py (enable_categorical=True path).
-    """
+    """02_baseline_xgb.py と同じ形(enable_categorical=True で渡す)。"""
     tr = train[NUMERIC_COLS + CATEGORICAL_COLS].copy()
     te = test[NUMERIC_COLS + CATEGORICAL_COLS].copy()
     return as_native_category_xgb(tr, te, CATEGORICAL_COLS)
@@ -593,7 +579,6 @@ def make_base_xgb(train: pd.DataFrame, test: pd.DataFrame):
 
 # カテゴリ列を train・test 共通の水準で category 型にする
 def as_native_category_xgb(tr: pd.DataFrame, te: pd.DataFrame, cols):
-    """Align category sets across train/test and cast to pandas Categorical."""
     tr = tr.copy()
     te = te.copy()
     for c in cols:
@@ -605,7 +590,7 @@ def as_native_category_xgb(tr: pd.DataFrame, te: pd.DataFrame, cols):
 
 # 【不採用】カテゴリ列を One-Hot Encoding する
 def as_onehot_xgb(tr: pd.DataFrame, te: pd.DataFrame, cols):
-    """One-hot encoding of the given columns (drop original)."""
+    """元の列は残さない。"""
     n_tr = len(tr)
     both = pd.concat([tr, te], axis=0, ignore_index=True)
     for c in cols:
@@ -614,7 +599,7 @@ def as_onehot_xgb(tr: pd.DataFrame, te: pd.DataFrame, cols):
     return both.iloc[:n_tr].reset_index(drop=True), both.iloc[n_tr:].reset_index(drop=True)
 
 
-# Semantically meaningful pairs (first pass).
+# 意味で選んだ列の組
 MEANINGFUL_PAIRS_XGB = [
     ("Charging_Stations_Near_Home", "Charging_Stations_Near_Work"),
     ("Annual_Income_USD", "Daily_Commute_km"),
@@ -645,10 +630,7 @@ def _arith_block_xgb(df: pd.DataFrame, pairs, ops=("diff", "ratio", "sum", "avg"
 
 # 【不採用】数値列の四則演算の列を追加する
 def add_arithmetic_xgb(tr, te, src_tr, src_te, pairs=None, ops=("diff", "ratio", "sum", "avg")):
-    """Append arithmetic combinations of numeric columns.
-
-    `src_*` are the raw frames holding the numeric columns.
-    """
+    """`src_*` は、計算のもとになる数値列を持つ生のフレーム。"""
     pairs = MEANINGFUL_PAIRS_XGB if pairs is None else pairs
     return (
         pd.concat([tr, _arith_block_xgb(src_tr, pairs, ops)], axis=1),
@@ -668,7 +650,7 @@ def all_numeric_pairs_xgb():
 
 # 【不採用】2 列を連結した交互作用のキーを作る
 def make_interaction_keys_xgb(src_tr, src_te, pairs):
-    """Build string keys for column pairs -> returned as extra raw frames."""
+    """キーは文字列。モデルに渡す列とは別のフレームで返す。"""
     ktr = pd.DataFrame(index=src_tr.index)
     kte = pd.DataFrame(index=src_te.index)
     for a, b in pairs:
@@ -691,10 +673,7 @@ def cat_pairs_xgb(cols=None):
 
 # 【不採用】学習行だけで Target Encoding の対応表を作る(Out-of-Fold なし)
 def fit_target_encoding_xgb(src_fit: pd.DataFrame, y_fit, cols, smoothing=20.0, min_samples=1):
-    """Fit smoothed target encoding maps on the *training fold only*.
-
-    Returns a dict {col: (mapping Series, prior)}.
-    """
+    """fold の学習行だけを渡すこと。{列名: (購入率の対応表, 全体の平均)} を返す。"""
     y_fit = pd.Series(np.asarray(y_fit), index=src_fit.index)
     prior = float(y_fit.mean())
     maps = {}
@@ -711,7 +690,7 @@ def fit_target_encoding_xgb(src_fit: pd.DataFrame, y_fit, cols, smoothing=20.0, 
 
 # 【不採用】Target Encoding の対応表を当てる
 def apply_target_encoding_xgb(src: pd.DataFrame, maps, suffix="_te"):
-    """Apply fitted TE maps. Unseen values fall back to the fold prior."""
+    """対応表にない値は、全体の平均で埋める。"""
     out = {}
     for c, (mapping, prior) in maps.items():
         out[f"{c}{suffix}"] = src[c].map(mapping).astype("float32").fillna(np.float32(prior))
@@ -720,11 +699,9 @@ def apply_target_encoding_xgb(src: pd.DataFrame, maps, suffix="_te"):
 
 # 【不採用】学習行で作った Target Encoding を学習・検証・test に当てる
 def fit_apply_te_cv_xgb(src_tr, src_te, y, cols, train_idx, valid_idx, smoothing=20.0, min_samples=1):
-    """Convenience: fit on train_idx rows, return (te_train, te_valid, te_test).
+    """(学習行, 検証行, test)を返す。
 
-    Simple variant: the training rows receive the statistic computed from the
-    whole training fold (including themselves). Safe w.r.t. the validation fold,
-    but the training rows see a slightly optimistic encoding.
+    学習行の値に自分の正解が入る簡易版。検証行にはリークしないが、学習行の購入率は実際より当たって見える。
     """
     maps = fit_target_encoding_xgb(
         src_tr.iloc[train_idx], np.asarray(y)[train_idx], cols, smoothing, min_samples
@@ -749,15 +726,12 @@ def fit_apply_te_cv_nested_xgb(
     n_inner=5,
     seed=42,
 ):
-    """Double-protected target encoding.
+    """(学習行, 検証行, test)を返す。
 
-    - Everything is fitted strictly inside the OUTER training fold.
-    - TRAINING rows get inner out-of-fold values (inner StratifiedKFold), so a
-      row never sees its own label through the encoding.
-    - VALIDATION and TEST rows get the statistic of the whole outer training fold.
+    - 学習行: 内側の分割で、自分を含まない行から作る
+    - 検証行・test: 外側の fold の学習行すべてから作る
 
-    This removes the optimistic bias on the training rows and is what makes the
-    exact-value TE actually pay off.
+    学習行の購入率が実際より当たって見える偏りがなくなり、厳密値 Target Encoding の効果が出るようになった。
     """
     from sklearn.model_selection import StratifiedKFold
 
@@ -765,7 +739,7 @@ def fit_apply_te_cv_nested_xgb(
     fit_src = src_tr.iloc[train_idx].reset_index(drop=True)
     fit_y = y_arr[train_idx]
 
-    # training rows: inner OOF encoding
+    # 学習行: 内側の分割で、自分を含まない行から作る
     te_train = pd.DataFrame(
         np.zeros((len(fit_src), len(cols)), dtype="float32"),
         columns=[f"{c}_te" for c in cols],
@@ -777,7 +751,7 @@ def fit_apply_te_cv_nested_xgb(
         )
         te_train.iloc[in_va] = apply_target_encoding_xgb(fit_src.iloc[in_va], maps).values
 
-    # validation / test: statistic of the full outer training fold
+    # 検証行・test: 外側の fold の学習行すべての集計を当てる
     full_maps = fit_target_encoding_xgb(fit_src, fit_y, cols, smoothing, min_samples)
     return (
         te_train,
@@ -788,17 +762,10 @@ def fit_apply_te_cv_nested_xgb(
 
 # 【不採用】平滑化を複数並べた Target Encoding の対応表を作る
 def fit_target_encoding_multi_xgb(src_fit, y_fit, cols, smoothings=(20.0,), min_samples=1):
-    """Fit TE maps for *several* smoothing strengths at once.
+    """{作る列名: (元の列, 購入率の対応表, 全体の平均)} を返す。
 
-    The per-column groupby is done once and reused for every smoothing value,
-    so k smoothings cost far less than k separate passes.
-
-    ``smoothings`` accepts floats (m-estimate: ``(sum + prior*m)/(count + m)``)
-    and the string ``"auto"``, which reproduces sklearn's empirical-Bayes
-    shrinkage ``lambda = var(y)*n / (var(y)*n + var_within)``. For a binary
-    target ``var_within = p_i*(1-p_i)``, so no extra aggregation is needed.
-
-    Returns {out_col_name: (src_col, mapping Series, prior)}.
+    列ごとの集計は 1 度だけ行い、平滑化の各強さで使い回す。
+    `smoothings` が数値なら (購入者数 + 平均 * m) / (人数 + m)、"auto" なら sklearn の TargetEncoder と同じ決め方。
     """
     y_ser = pd.Series(np.asarray(y_fit, dtype="float64"), index=src_fit.index)
     prior = float(y_ser.mean())
@@ -836,7 +803,6 @@ def apply_target_encoding_multi_xgb(src: pd.DataFrame, maps):
 
 # 【不採用】スタンド数などの行ごとの最小・最大・合計を作る
 def add_row_aggregates_xgb(tr, te, src_tr, src_te):
-    """Simple row-wise aggregates over the charging-station / concern block."""
     tr = tr.copy()
     te = te.copy()
     for frame, src in ((tr, src_tr), (te, src_te)):
@@ -852,10 +818,7 @@ def add_row_aggregates_xgb(tr, te, src_tr, src_te):
 
 # 【不採用】数値列の四則演算の列を追加する
 def add_arithmetic_catboost(df: pd.DataFrame) -> list[str]:
-    """Add meaningful arithmetic (diff/ratio/sum/avg) features in place.
-
-    Returns the list of created column names.
-    """
+    """df に列を追加し、列名を返す。"""
     new: list[str] = []
 
     # 列を追加し、作った列名を記録する
@@ -872,24 +835,24 @@ def add_arithmetic_catboost(df: pd.DataFrame) -> list[str]:
     cars = df["Number_of_Cars_Owned"]
     env = df["Environmental_Concern_Level"]
 
-    # charging station combinations
+    # 充電スタンド数
     put("cs_sum", home + work)
     put("cs_diff", home - work)
     put("cs_avg", (home + work) / 2.0)
     put("cs_ratio", home / (work + eps))
 
-    # income based
+    # 年収
     put("inc_per_km", inc / (com + eps))
     put("inc_per_age", inc / (age + eps))
     put("inc_per_car", inc / (cars + eps))
     put("inc_x_env", inc * env)
 
-    # commute based
+    # 通勤距離
     put("km_per_car", com / (cars + eps))
     put("km_x_age", com * age)
     put("km_per_station", com / (home + work + eps))
 
-    # environment / misc
+    # 環境意識・その他
     put("env_x_cs", env * (home + work))
     put("age_x_env", age * env)
     put("cars_per_age", cars / (age + eps))
@@ -901,7 +864,7 @@ def add_arithmetic_catboost(df: pd.DataFrame) -> list[str]:
 def add_interactions_catboost(
     df: pd.DataFrame, pairs: list[tuple[str, str]] | None = None
 ) -> list[str]:
-    """Add string-concatenated 2-column interaction keys in place."""
+    """df に文字列の列を追加し、列名を返す。"""
     pairs = INTERACTION_PAIRS_CATBOOST if pairs is None else pairs
     new: list[str] = []
     for a, b in pairs:
@@ -915,7 +878,7 @@ def add_interactions_catboost(
 def add_count_encoding_catboost(
     train: pd.DataFrame, test: pd.DataFrame, cols: list[str], freq: bool = False
 ) -> list[str]:
-    """Add count (or frequency) encoding for `cols`, fitted on train+test."""
+    """train と test を合わせて数える。freq=True なら回数ではなく割合にする。"""
     new: list[str] = []
     n_total = len(train) + len(test)
     for col in cols:
@@ -949,7 +912,7 @@ def build_te_key_frame_realmlp(df: pd.DataFrame) -> pd.DataFrame:
     """厳密値2列 + income の Smooth Keys(/10,/100,/1000) = 5キーのフレームを返す.
 
     厳密値キーは小数1桁を ×10 して整数化し、float 等価判定の揺れを排除する
-    (fe_lgbm.make_key_frame と同方式)。教師変数は使わないので train/test それぞれに
+    (03_feature_engineering_lgbm.py の make_key_frame と同じく、丸めない値をキーにする)。教師変数は使わないので train/test それぞれに
     直接適用してよい (リークしない)。
     """
     keys = pd.DataFrame(index=df.index)

@@ -1,16 +1,10 @@
-"""Feature engineering functions for the CatBoost model (S6E9).
+"""CatBoost 用の特徴量を作る関数。
 
-This module contains ONLY function/constant definitions. No execution code.
-`04_model_train_and_evaluate_catboost.py` imports it and runs the CV.
+ここには関数と定数だけを置く。実行は `04_model_train_and_evaluate_catboost.py` が行う。
 
-Design notes
-------------
-* Target Encoding is always fitted INSIDE a fold:
-  - valid/test get a mapping fitted on the fold's training part
-  - the training part itself gets an inner-KFold out-of-fold mapping
-  so no row ever sees its own label. (leak-free)
-* "Exact value TE" = target encoding applied to numeric columns using their
-  raw (exact) values as categories. This was the S6E8 breakthrough.
+- Target Encoding は必ず fold の中で作る。検証行・test には学習行すべての集計を当て、
+  学習行自身の値は、内側の分割で自分を含まない行から集計する
+- 数値列も丸めず、値そのものをキーにする(厳密値 Target Encoding)
 """
 
 from __future__ import annotations
@@ -40,7 +34,7 @@ CATEGORICAL_COLS = [
     "Range_Anxiety_Level",
 ]
 
-# Numeric columns with low cardinality -> candidates for cat_features / TE
+# 値の種類が少ない数値列。文字列にしてカテゴリとして渡す(catify)
 LOWCARD_NUM_COLS = [
     "Age",
     "Number_of_Cars_Owned",
@@ -52,7 +46,7 @@ LOWCARD_NUM_COLS = [
 HIGHCARD_NUM_COLS = ["Annual_Income_USD", "Daily_Commute_km"]
 
 # ---------------------------------------------------------------------------
-# 2b. Digit features  (reference_URL.md S-1)
+# 1. digit features(数値を桁ごとの列にばらす)
 # ---------------------------------------------------------------------------
 
 DIGIT_KS = list(range(-4, 4))  # 10^-4 .. 10^3
@@ -62,18 +56,17 @@ DIGIT_KS = list(range(-4, 4))  # 10^-4 .. 10^3
 def add_digits(
     df: pd.DataFrame, cols: list[str] | None = None, ks: list[int] | None = None
 ) -> list[str]:
-    """Add `(x // 10**k) % 10` digit columns (int8) for each numeric column.
+    """数値列ごとに、桁 k の数字 `(x // 10**k) % 10` を int8 の列として df に追加し、列名を返す。
 
-    The digit is computed on an integer scaled by 1e4 so that float artefacts
-    (e.g. 23.4 // 1e-4 == 233999) never leak into the low-order digits.
-    Must be called BEFORE `cast_to_str` (catify).
+    1 万倍して整数にしてから計算する(小数の誤差で桁がずれないように)。
+    `cast_to_str`(catify)で数値が文字列になる前に呼ぶこと。
     """
     cols = NUMERIC_COLS if cols is None else cols
     ks = DIGIT_KS if ks is None else ks
     new: list[str] = []
     for col in cols:
         x = pd.to_numeric(df[col], errors="coerce").fillna(0.0).to_numpy()
-        scaled = np.rint(x * 10_000).astype(np.int64)  # 4 decimals of headroom
+        scaled = np.rint(x * 10_000).astype(np.int64)  # 小数第4位までを整数で持つ
         for k in ks:
             name = f"{col}_d{k}"
             df[name] = ((scaled // (10 ** (k + 4))) % 10).astype("int8")
@@ -83,7 +76,6 @@ def add_digits(
 
 # すべてのフレームで値が一定の列を落とし、残った列名を返す
 def drop_constant(frames: list[pd.DataFrame], cols: list[str]) -> list[str]:
-    """Drop columns that are constant across all given frames. Returns kept."""
     kept: list[str] = []
     for col in cols:
         if any(frame[col].nunique(dropna=False) > 1 for frame in frames):
@@ -95,7 +87,7 @@ def drop_constant(frames: list[pd.DataFrame], cols: list[str]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# 2c. Multi-scale "Smooth Keys"  (reference_URL.md S-3)
+# 2. Smooth Keys(数値を粗く丸めたキー)
 # ---------------------------------------------------------------------------
 
 SMOOTH_KEY_SPECS = [
@@ -108,7 +100,7 @@ SMOOTH_KEY_SPECS = [
 
 # 年収・通勤距離を粗く丸めたキー(Smooth Keys)を追加する
 def add_smooth_keys(df: pd.DataFrame, specs=None) -> list[str]:
-    """Add coarse floor(x / scale) keys used as *additional* TE keys."""
+    """df に列を追加し、列名を返す。Target Encoding のキーとして使う。"""
     new: list[str] = []
     for name, src, scale in (SMOOTH_KEY_SPECS if specs is None else specs):
         x = pd.to_numeric(df[src], errors="coerce").fillna(0.0)
@@ -118,22 +110,15 @@ def add_smooth_keys(df: pd.DataFrame, specs=None) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# 4. Target Encoding (fold-internal, leak free)
+# 3. Target Encoding(fold の学習行だけで作る)
 # ---------------------------------------------------------------------------
 
 # キーごとの購入者数と行数を集計する
 def _te_agg(keys: pd.Series, y: np.ndarray) -> pd.DataFrame:
-    """sum / count of the target per key (smoothing-independent part)."""
+    """平滑化の強さによらない部分なので、1 度だけ計算して使い回す。"""
     return pd.DataFrame({"k": keys.to_numpy(), "y": y}).groupby("k")["y"].agg(
         ["sum", "count"]
     )
-
-
-# 集計から平滑化した購入率の対応表を作る
-def _te_mapping(keys: pd.Series, y: np.ndarray, prior: float, smooth: float) -> pd.Series:
-    """Smoothed target mean per key."""
-    agg = _te_agg(keys, y)
-    return (agg["sum"] + prior * smooth) / (agg["count"] + smooth)
 
 
 # 平滑化の強さを列名用の文字列にする
@@ -155,13 +140,12 @@ def target_encode(
     drop_source: bool = False,
     always_tag: bool = False,
 ) -> list[str]:
-    """Leak-free target encoding.
+    """Target Encoding の列を追加し、作った列名を返す。
 
-    `tr` gets inner out-of-fold values, `va`/`te` get values fitted on all of `tr`.
-    When `smooths` holds several values, one column per smoothing level is
-    produced (Triple TE, reference_URL.md S-2); the sum/count aggregation is
-    shared across levels so the extra levels are nearly free.
-    All three frames are modified in place. Returns created column names.
+    tr には内側の分割で自分を含まない行の集計から作った値、va・te には tr 全体から作った値が入る。
+    例外は寄せる先の全体の平均(prior)で、これだけは tr 全体から計算する。
+    `smooths` に複数の強さを渡すと、強さごとに 1 列ずつ作る(集計は使い回す)。
+    3 つのフレームはその場で書き換える。
     """
     levels = [smooth] if not smooths else list(smooths)
     prior = float(y_tr.mean())
@@ -179,14 +163,14 @@ def target_encode(
             for s in levels
         ]
 
-        # --- valid / test: fit on the whole training part
+        # --- 検証行・test: 学習行すべての集計を当てる
         full_agg = _te_agg(keys_tr, y_tr)
         for s, name in zip(levels, names):
             m = (full_agg["sum"] + prior * s) / (full_agg["count"] + s)
             va[name] = keys_va.map(m).astype("float64").fillna(prior)
             te[name] = keys_te.map(m).astype("float64").fillna(prior)
 
-        # --- train: inner out-of-fold
+        # --- 学習行: 内側の分割で、自分を含まない行から作る
         oof = {name: np.full(len(tr), prior, dtype="float64") for name in names}
         for in_idx, out_idx in inner_splits:
             agg = _te_agg(keys_tr.iloc[in_idx], y_tr[in_idx])
@@ -208,12 +192,11 @@ def target_encode(
 
 
 # ---------------------------------------------------------------------------
-# 5. CatBoost-specific: cast low cardinality numerics to string categories
+# 4. catify(値の種類が少ない数値列をカテゴリにする)
 # ---------------------------------------------------------------------------
 
 # 列を文字列にして cat_features に渡せる形にする(catify)
 def cast_to_str(frames: list[pd.DataFrame], cols: list[str]) -> None:
-    """Cast columns to string so they can be passed as cat_features."""
     for frame in frames:
         for col in cols:
             frame[col] = frame[col].astype(str)

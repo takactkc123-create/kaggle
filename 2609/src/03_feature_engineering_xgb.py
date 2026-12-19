@@ -1,16 +1,12 @@
-"""Feature engineering functions for XGBoost (S6E9).
+"""XGBoost 用の特徴量を作る関数。
 
-This module defines FE *functions only*. No execution code.
-`04_model_train_and_evaluate_xgb.py` imports these and runs CV.
+ここには関数と定数だけを置く。実行は `04_model_train_and_evaluate_xgb.py` が行う。
 
-Two kinds of functions:
-  1. Fold-independent transforms (arithmetic, count/frequency encoding,
-     categorical interaction keys, encoding-style conversion).
-     These are safe to compute on the concatenation of train+test
-     because they never touch the target.
-  2. Fold-dependent transforms (Target Encoding).
-     `fit_target_encoding` MUST be fitted on the training fold only and
-     applied to the validation fold / test. Leakage is strictly forbidden.
+1. fold によらないもの(digit・Count Encoding・Smooth Keys・カテゴリの整数コード化)
+   目的変数を使わないので、fold の前に作ってよい
+2. fold ごとに作るもの(Target Encoding: `fit_apply_te_cv_nested_plan`)
+   fold の学習行だけで作り、検証行と test に当てる。学習行自身の値も、内側の分割で
+   自分を含まない行から作る
 """
 
 from __future__ import annotations
@@ -39,23 +35,14 @@ CATEGORICAL_COLS = [
     "Range_Anxiety_Level",
 ]
 
-# Low-cardinality numeric columns: exact-value TE is especially promising here.
-LOW_CARD_NUMERIC = [
-    "Age",
-    "Number_of_Cars_Owned",
-    "Charging_Stations_Near_Home",
-    "Charging_Stations_Near_Work",
-    "Environmental_Concern_Level",
-]
-
 # ---------------------------------------------------------------------------
-# 0. base
+# 1. カテゴリ列
 # ---------------------------------------------------------------------------
 
 
 # カテゴリ列を整数コードにする
 def as_ordinal(tr: pd.DataFrame, te: pd.DataFrame, cols):
-    """Ordinal (label) encoding -> plain int codes. XGBoost treats them as numeric."""
+    """XGBoost には数値の列として渡す。"""
     tr = tr.copy()
     te = te.copy()
     for c in cols:
@@ -67,13 +54,13 @@ def as_ordinal(tr: pd.DataFrame, te: pd.DataFrame, cols):
 
 
 # ---------------------------------------------------------------------------
-# 2. count / frequency encoding  (target-free -> fit on train+test)
+# 2. Count Encoding(目的変数を使わないので train + test で数える)
 # ---------------------------------------------------------------------------
 
 
 # 値ごとの出現回数の列を追加する(train と test をまとめて数える)
 def add_count_encoding(tr, te, src_tr, src_te, cols, as_frequency=True, suffix="_ce"):
-    """Count (or frequency) encoding computed over train+test combined."""
+    """as_frequency=True なら、回数ではなく全体に対する割合にする。"""
     tr = tr.copy()
     te = te.copy()
     n_total = len(src_tr) + len(src_te)
@@ -88,19 +75,18 @@ def add_count_encoding(tr, te, src_tr, src_te, cols, as_frequency=True, suffix="
 
 
 # ---------------------------------------------------------------------------
-# 2b. digit features  (target-free)
+# 2b. digit features(数値を桁ごとの列にばらす)
 # ---------------------------------------------------------------------------
 
-DIGIT_KS = tuple(range(-4, 4))  # 10^-4 .. 10^3  -> 8 digits per column
+DIGIT_KS = tuple(range(-4, 4))  # 10^-4 〜 10^3 の 8 桁
 
 
 # 1 列を桁ごとの列にばらす
 def digit_block(df: pd.DataFrame, cols, ks=DIGIT_KS) -> pd.DataFrame:
-    """Per-column decimal digits: ``(x // 10**k) % 10`` for k in ``ks``.
+    """列ごとに、桁 k の数字 `(x // 10**k) % 10` を作る。
 
-    Implemented in fixed point (4 decimals) so that no float rounding noise can
-    flip a digit (e.g. 12.3 * 10 == 122.99999999999999 in binary floating point).
-    All columns in this dataset have at most 1 decimal, so 4 decimals is exact.
+    1 万倍して整数にしてから計算する。小数のまま計算すると、12.3 * 10 が 122.99999999999999 になるような
+    誤差で桁がずれるため。このデータの小数は 1 桁までなので、値は正確に表せる。
     """
     out = {}
     for c in cols:
@@ -112,11 +98,7 @@ def digit_block(df: pd.DataFrame, cols, ks=DIGIT_KS) -> pd.DataFrame:
 
 # 数値列を桁ごとの列(digit features)にばらして追加する
 def add_digit_features(tr, te, src_tr, src_te, cols=None, ks=DIGIT_KS, drop_constant=True):
-    """Append digit features built from the raw numeric columns.
-
-    Columns that are constant across train+test (e.g. the decimal digits of an
-    integer-valued column) carry no information and are dropped by default.
-    """
+    """train と test のどちらでも値が一定の桁(整数の列の小数の桁など)は、既定で落とす。"""
     cols = NUMERIC_COLS if cols is None else cols
     dtr = digit_block(src_tr, cols, ks)
     dte = digit_block(src_te, cols, ks)
@@ -130,14 +112,12 @@ def add_digit_features(tr, te, src_tr, src_te, cols=None, ks=DIGIT_KS, drop_cons
 
 
 # ---------------------------------------------------------------------------
-# 2c. multi-scale "smooth keys"  (coarser resolutions of the high-card numerics)
+# 2c. Smooth Keys(数値を粗く丸めたキー)
 # ---------------------------------------------------------------------------
 
-# NOTE: the reference kernels also list ``floor(income)``, but in this dataset
-# Annual_Income_USD is integer-valued, so floor(income) == income and the key
-# would be a literal duplicate of the exact-value TE we already have.
+# 年収は整数なので、1 刻みで丸めると値そのもののキーと同じになる。そのため 100 刻みから作る
 SMOOTH_KEY_SPECS = (
-    # (output name, source column, divisor)
+    # (キーの名前, 元の列, 刻み)
     ("inc_f100", "Annual_Income_USD", 100),
     ("inc_f1000", "Annual_Income_USD", 1000),
     ("inc_f10000", "Annual_Income_USD", 10000),
@@ -156,17 +136,12 @@ def _smooth_key_block(src: pd.DataFrame, specs) -> pd.DataFrame:
 
 # 年収・通勤距離を粗く丸めたキー(Smooth Keys)を作る
 def make_smooth_keys(src_tr, src_te, specs=SMOOTH_KEY_SPECS):
-    """Coarse-resolution keys of the high-cardinality numeric columns.
-
-    Returned as *extra raw frames* so they can be fed to target / count
-    encoding without being added to the model as raw numeric columns
-    (the exact values are already there).
-    """
+    """Target Encoding のキーとしてだけ使うので、モデルに渡す列とは別のフレームで返す。"""
     return _smooth_key_block(src_tr, specs), _smooth_key_block(src_te, specs)
 
 
 # ---------------------------------------------------------------------------
-# 4b. Triple Target Encoding: several smoothing strengths as separate columns
+# 3. Target Encoding(平滑化の強さごとに別の列にする)
 # ---------------------------------------------------------------------------
 
 
@@ -180,12 +155,10 @@ def _smooth_tag(sm):
 
 # Target Encoding のキー列を train・test 共通の整数コードにする
 def prepare_te_codes(src_tr, src_te, cols):
-    """Factorize every TE key column over train+test ONCE -> int32 codes.
+    """キーを最初に 1 度だけ整数コードにしておくと、fold ごとの集計が numpy だけで済む。
 
-    Doing this up front turns the per-fold encoding into pure numpy
-    (bincount + fancy indexing), which is ~30x faster than repeated
-    `groupby` / `Series.map` on 500k+ rows and makes Triple TE affordable.
-    Factorizing over train+test is target-free, so it introduces no leakage.
+    `groupby` や `Series.map` を繰り返すより約 30 倍速い。目的変数を使わないので、
+    train と test を合わせてコードを振ってもリークしない。
     """
     n_tr = len(src_tr)
     codes_tr, codes_te, ncats = {}, {}, {}
@@ -201,7 +174,7 @@ def prepare_te_codes(src_tr, src_te, cols):
 
 # 1 列について、平滑化ごとの購入率の配列を作る
 def _encode_one_column(codes, y, ncat, smoothings, prior, y_var, min_samples):
-    """Return one float32 encoding array (indexed by code) per smoothing."""
+    """平滑化の強さごとに、コードを添字にした float32 の配列を返す。学習行にないコードは全体の平均にする。"""
     cnt = np.bincount(codes, minlength=ncat).astype("float64")
     s = np.bincount(codes, weights=y, minlength=ncat)
     safe_cnt = np.maximum(cnt, 1.0)
@@ -238,12 +211,12 @@ def fit_apply_te_cv_nested_multi(
     n_inner=5,
     seed=42,
 ):
-    """Nested (inner-OOF) target encoding with multiple smoothing strengths.
+    """(学習行, 検証行, test)の Target Encoding を返す。
 
-    Same leakage discipline as `fit_apply_te_cv_nested`: everything is fitted
-    strictly inside the outer training fold, training rows receive inner
-    out-of-fold values, validation/test rows receive the outer-fold statistic.
-    Operates on the integer code arrays from `prepare_te_codes`.
+    - 学習行: 内側の分割で、自分を含まない行から作る
+    - 検証行・test: 外側の fold の学習行すべてから作る
+
+    `codes_tr` などは `prepare_te_codes` が作った整数コード。
     """
     from sklearn.model_selection import StratifiedKFold
 

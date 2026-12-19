@@ -636,8 +636,6 @@ def main():
     print(f"FE done in {time.time() - t0:.0f}s | cat={len(cat_cols)} num={len(num_cols)} "
           f"| X={X.shape} X_test={X_test.shape}", flush=True)
 
-    # ── 厳密値TE用キーフレーム(値の種類（ユニーク値）が多い2列+Smooth Keys, 教師なしなので全体で作ってよい)──
-
     # ── CV (全モデル共通・変更禁止) ────────────────────────────────────────
     skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
     oof_preds = np.zeros(len(X))

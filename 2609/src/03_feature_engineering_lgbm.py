@@ -1,22 +1,15 @@
-"""Feature engineering functions for the LightGBM line (S6E9).
+"""LightGBM 用の特徴量を作る関数。
 
-This module defines FE **functions only** - no execution code.
-`04_model_train_and_evaluate_lgbm.py` imports these and runs the CV.
+ここには関数と定数だけを置く。実行は `04_model_train_and_evaluate_lgbm.py` が行う。
 
-Design notes
-------------
-* Leak-free by construction: every target-based encoder is fitted **inside**
-  an outer CV fold (`target_encode_fold`), and the training rows themselves get
-  an *inner* out-of-fold encoding so the model never sees its own label.
-* Count / Frequency encoding is unsupervised -> it can be fitted once on
-  train+test concatenated (no label involved, no leakage).
-* "Key frames": categorical columns are converted to integer codes so that
-  group keys are cheap and dtype-safe. LightGBM still receives the original
-  `category` dtype columns.
+- Target Encoding は fold の学習行だけで作る(`target_encode_fold`)。学習行自身の値も、
+  内側の分割で自分を含まない行から集計する
+- Count Encoding は目的変数を使わないので、fold の前に train と test を合わせて数える
+- キー用のフレーム(`make_key_frame`)では、集計を速くするためカテゴリ列を整数コードにする。
+  モデルに渡すカテゴリ列は category 型のまま
 """
 
 from __future__ import annotations
-
 
 import numpy as np
 import pandas as pd
@@ -43,22 +36,11 @@ CATEGORICAL_COLS = [
     "Range_Anxiety_Level",
 ]
 
-# low-cardinality numeric columns (safe to use as interaction keys)
-LOW_CARD_NUMERIC = [
-    "Number_of_Cars_Owned",
-    "Charging_Stations_Near_Home",
-    "Charging_Stations_Near_Work",
-    "Environmental_Concern_Level",
-    "Age",
-]
-
-
 # --------------------------------------------------------------------------
-# base loading / dtype handling
+# 1. 読み込みと型の変換
 # --------------------------------------------------------------------------
 # train.csv と test.csv を読み込む
 def load_data(data_dir: str = "data"):
-    """Same read_csv flow as 02_baseline_lgbm.py."""
     train = pd.read_csv(f"{data_dir}/train.csv")
     test = pd.read_csv(f"{data_dir}/test.csv")
     return train, test
@@ -66,7 +48,6 @@ def load_data(data_dir: str = "data"):
 
 # カテゴリ列を train・test 共通の水準で category 型にする
 def make_categorical(train: pd.DataFrame, test: pd.DataFrame, cols=None):
-    """Give train/test a shared category set (LightGBM native categorical)."""
     cols = CATEGORICAL_COLS if cols is None else cols
     train = train.copy()
     test = test.copy()
@@ -79,11 +60,7 @@ def make_categorical(train: pd.DataFrame, test: pd.DataFrame, cols=None):
 
 # 13 列すべてを値のまま整数キーにしたフレームを作る
 def make_key_frame(train: pd.DataFrame, test: pd.DataFrame):
-    """Integer-coded copies of all 13 raw columns, used as encoder group keys.
-
-    Numeric columns keep their *exact* values (the "exact value TE" idea from
-    S6E8); categorical columns become int8 codes.
-    """
+    """数値列は丸めず、値そのものをキーにする(厳密値 Target Encoding のため)。カテゴリ列は整数コードにする。"""
     keys_tr = pd.DataFrame(index=train.index)
     keys_te = pd.DataFrame(index=test.index)
     for c in NUMERIC_COLS:
@@ -97,7 +74,7 @@ def make_key_frame(train: pd.DataFrame, test: pd.DataFrame):
 
 
 # --------------------------------------------------------------------------
-# 1b. digit features  (round 3 - from reference_URL.md S-1)
+# 1b. digit features(数値を桁ごとの列にばらす)
 # --------------------------------------------------------------------------
 DIGIT_K = list(range(-4, 4))  # 10^-4 .. 10^3
 
@@ -106,17 +83,13 @@ DIGIT_K = list(range(-4, 4))  # 10^-4 .. 10^3
 def add_digit_features(
     df: pd.DataFrame, cols=None, ks=None, keep: list | None = None
 ) -> pd.DataFrame:
-    """`(x // 10**k) % 10` as an int8 column, for every numeric column and k.
+    """数値列ごとに、桁 k の数字 `(x // 10**k) % 10` を int8 の列にする。
 
-    Why this works (reference_URL.md): with the default ``max_bin=255`` the
-    13k distinct values of ``Annual_Income_USD`` are squeezed into 255 bins
-    (51.8 values per bin), so the value-level structure is invisible to the
-    histogram splitter.  Exposing each decimal digit as its own column gives
-    the tree a second, exact route to the same information.
+    既定のビン数(255)では、年収の約 13,000 種類の値が 1 区間に約 52 種類ずつまとめられ、値ごとの違いが見えない。
+    桁を別の列にすると、木は値を細かく見分けられる。
 
-    Constant columns (e.g. the 10^-4 digit of an integer-valued column) are
-    dropped - they only slow the fit down.  Pass ``keep`` to force an explicit
-    column list so that train and test always end up identical.
+    値が一定の桁(整数の列の小数第4位など)は落とす。`keep` に列名を渡すと、その列だけを作る
+    (train と test で同じ列にそろえるため)。
     """
     cols = NUMERIC_COLS if cols is None else cols
     ks = DIGIT_K if ks is None else ks
@@ -129,26 +102,20 @@ def add_digit_features(
                 continue
             scaled = x * (10.0 ** (-k))
             arr = np.mod(np.floor(scaled + 1e-9), 10.0).astype("int8")
-            if keep is None and arr.min() == arr.max():  # constant -> useless
+            if keep is None and arr.min() == arr.max():  # 値が一定の桁は役に立たない
                 continue
             out[name] = arr
     return pd.DataFrame(out, index=df.index)
 
 
 # --------------------------------------------------------------------------
-# 1c. multi-scale "smooth keys"  (reference_URL.md S-3)
+# 1c. Smooth Keys(数値を粗く丸めたキー)
 # --------------------------------------------------------------------------
 # 年収・通勤距離を粗く丸めたキー(Smooth Keys)を追加する
 def add_smooth_keys(keys: pd.DataFrame, df: pd.DataFrame) -> pd.DataFrame:
-    """Coarser resolutions of the two high-cardinality numeric columns.
+    """丸めない値のキーはそのまま残し、人数が多く購入率が安定する粗いキーを加える。
 
-    The exact-value keys stay untouched; these are *added* on top so that TE /
-    count encoding also see a coarse, better-populated view of income and
-    commute distance.
-
-    ``floor(Annual_Income_USD)`` is intentionally omitted: the column is
-    integer valued, so it would be a bit-identical duplicate of the existing
-    exact-value key.  ``floor(income/10)`` is used in its place.
+    年収は整数なので、1 刻みで丸めても値そのもののキーと同じになる。そのため 10 刻みから作る。
     """
     keys = keys.copy()
     inc = df["Annual_Income_USD"].fillna(0).to_numpy(dtype="float64")
@@ -164,7 +131,7 @@ SMOOTH_KEYS = ["sk_inc10", "sk_inc100", "sk_inc1000", "sk_commute"]
 
 
 # --------------------------------------------------------------------------
-# 2. count / frequency encoding (unsupervised -> fit on train+test)
+# 2. Count Encoding(目的変数を使わないので train + test で数える)
 # --------------------------------------------------------------------------
 # 1 列または複数列のキーを 1 本の系列にする
 def _key_series(frame: pd.DataFrame, key):
@@ -179,10 +146,7 @@ def _key_series(frame: pd.DataFrame, key):
 
 # キーの値ごとの出現回数を列にする(train と test をまとめて数える)
 def count_encode(keys_tr: pd.DataFrame, keys_te: pd.DataFrame, keys, freq: bool = True):
-    """Count / frequency encoding fitted on train+test concatenated.
-
-    Returns (DataFrame_train, DataFrame_test).
-    """
+    """(train 用, test 用)の DataFrame を返す。freq=True なら、回数ではなく全体に対する割合にする。"""
     out_tr = pd.DataFrame(index=keys_tr.index)
     out_te = pd.DataFrame(index=keys_te.index)
     n_total = len(keys_tr) + len(keys_te)
@@ -203,24 +167,23 @@ def count_encode(keys_tr: pd.DataFrame, keys_te: pd.DataFrame, keys, freq: bool 
 
 
 # --------------------------------------------------------------------------
-# 3. target encoding (fold-internal, leak free)
+# 3. Target Encoding(fold の学習行だけで作る)
 # --------------------------------------------------------------------------
 # キーごとの購入者数と行数を集計する
 def _te_agg(key_s: pd.Series, y: np.ndarray):
-    """(sum, count) per key - the sufficient statistics shared by all smooths."""
+    """平滑化の強さによらない部分なので、1 度だけ計算して使い回す。"""
     g = pd.DataFrame({"k": key_s.to_numpy(), "y": y}).groupby("k", observed=True)["y"]
     return g.agg(["sum", "count"])
 
 
 # 集計から平滑化した購入率の対応表を作る
 def _te_map_from_agg(agg: pd.DataFrame, prior: float, smooth):
-    """Shrunken mean per key.
+    """キーごとの購入率を、人数が少ないほど全体の平均(prior)に寄せる。
 
-    ``smooth`` is either a float (classic m-estimate) or ``"auto"``, which
-    reproduces sklearn's ``TargetEncoder(smooth="auto")`` empirical-Bayes rule:
-    ``m_i = var_within_i / var_total`` which for a binary target is
-    ``p_i(1-p_i) / (p(1-p))`` - i.e. an almost unsmoothed encoding for pure
-    categories and a strongly shrunken one for 50/50 categories.
+    `smooth` が数値なら (購入者数 + prior * m) / (人数 + m)。大きいほど強く寄せる。
+    `smooth="auto"` は sklearn の `TargetEncoder(smooth="auto")` と同じ決め方で、
+    m = p_i(1 - p_i) / (p(1 - p))(p_i はキーの購入率、p は全体の購入率)。
+    購入率が 0% や 100% に近いキーはほとんど寄せず、50% に近いキーほど寄せる。
     """
     cnt = agg["count"].to_numpy(dtype="float64")
     s = agg["sum"].to_numpy(dtype="float64")
@@ -233,11 +196,6 @@ def _te_map_from_agg(agg: pd.DataFrame, prior: float, smooth):
         m = float(smooth)
     vals = (s + prior * m) / (cnt + m)
     return pd.Series(vals, index=agg.index)
-
-
-# キーと目的変数から、平滑化した購入率の対応表を作る
-def _fit_te_map(key_s: pd.Series, y: np.ndarray, prior: float, smooth):
-    return _te_map_from_agg(_te_agg(key_s, y), prior, smooth)
 
 
 # 平滑化の強さを列名用の文字列にする
@@ -259,19 +217,16 @@ def target_encode_fold(
     seed: int = 42,
     suffix: bool | None = None,
 ):
-    """Leak-free target encoding.
+    """学習行の値は、自分を含まない行の集計から作る。
 
-    Parameters
-    ----------
-    keys_train_fold : key frame of the *training* rows of the current outer fold
-    y_train_fold    : labels of those rows
-    other_frames    : key frames to transform with the full-fold statistics
-                      (typically [valid_keys, test_keys])
-    keys            : list of column names (str) or tuples (interaction keys)
+    例外は寄せる先の全体の平均(prior)で、これだけは学習行すべてから計算する。
 
-    Returns
-    -------
-    (te_train, [te_other, ...]) as DataFrames aligned to the inputs.
+    keys_train_fold : 外側の fold の学習行のキー
+    y_train_fold    : その行の目的変数(0/1)
+    other_frames    : 学習行すべての集計を当てるフレーム(通常は [検証行, test])
+    keys            : キーの列名。複数列の組み合わせはタプルで渡す
+
+    返り値は (学習行の DataFrame, [other_frames ごとの DataFrame])。
     """
     smooths = smooth if isinstance(smooth, (list, tuple)) else [smooth]
     # 列名に平滑化の接尾辞(_sauto など)を付けるか。既定は平滑化が複数のときだけ
@@ -292,9 +247,8 @@ def target_encode_fold(
             for sm in smooths
         }
 
-        # --- training rows: inner out-of-fold encoding -------------------
-        # the (sum, count) aggregation is the expensive part, so it is done
-        # once per inner fold and shared by every smoothing level.
+        # --- 学習行: 内側の分割で、自分を含まない行から作る ---------------
+        # 時間がかかるのは集計なので、内側の fold ごとに 1 度だけ行い、平滑化の各強さで使い回す
         vals = {sm: np.full(len(arr), prior, dtype="float32") for sm in smooths}
         for in_idx, out_idx in inner_splits:
             agg = _te_agg(pd.Series(arr[in_idx]), y_train_fold[in_idx])
@@ -307,7 +261,7 @@ def target_encode_fold(
         for sm in smooths:
             te_tr[cols[sm]] = vals[sm]
 
-        # --- valid / test rows: statistics of the whole training fold ----
+        # --- 検証行・test: 学習行すべての集計を当てる ---------------------
         agg_full = _te_agg(s_fit, y_train_fold)
         others_s = [_key_series(frame, key) for frame in other_frames]
         for sm in smooths:
@@ -316,21 +270,6 @@ def target_encode_fold(
                 out[cols[sm]] = s.map(m_full).fillna(prior).to_numpy(dtype="float32")
 
     return te_tr, te_others
-
-
-# --------------------------------------------------------------------------
-# key set builders
-# --------------------------------------------------------------------------
-# Target Encoding・Count に使う単独列のキーの一覧を返す
-def single_keys(kind: str = "all"):
-    """単独列の TE / Count キー一覧. kind='all'/'cat'/'num' で絞る."""
-    if kind == "all":
-        return NUMERIC_COLS + CATEGORICAL_COLS
-    if kind == "cat":
-        return list(CATEGORICAL_COLS)
-    if kind == "num":
-        return list(NUMERIC_COLS)
-    raise ValueError(kind)
 
 
 # --------------------------------------------------------------------------
