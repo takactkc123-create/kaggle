@@ -35,20 +35,18 @@ import torch.nn as nn
 import torch.nn.functional as F
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import TargetEncoder
 
 import importlib
+
+from common import ID, ROOT, TARGET, encode_target, load_data, make_folds
+
 _fe_realmlp = importlib.import_module("03_feature_engineering_realmlp")
-ID = _fe_realmlp.ID
-TARGET = _fe_realmlp.TARGET
 build_features = _fe_realmlp.build_features
 load_orig = _fe_realmlp.load_orig
 
 warnings.filterwarnings("ignore")
 
-# src/ からリポジトリルートを指す(data/ や oof/ はルート基準)
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIG_PATH = os.path.join(ROOT, "data", "EV_Adoption_and_Range_Anxiety_Dataset.csv")
 
 
@@ -604,14 +602,12 @@ def main():
           f"threads={torch.get_num_threads()} | cuda={torch.cuda.is_available()}", flush=True)
 
     # ── Load ──────────────────────────────────────────────────────────────
-    train = pd.read_csv(os.path.join(ROOT, "data", "train.csv"))
-    test = pd.read_csv(os.path.join(ROOT, "data", "test.csv"))
+    train, test = load_data()
     orig = None if args.no_orig else load_orig(ORIG_PATH)
     print(f"orig data: {'loaded ' + str(orig.shape) if orig is not None else 'NOT FOUND (org_mean skip)'}")
 
-    train[TARGET] = (train[TARGET] == "Yes").astype(int)
     X = train.drop([ID, TARGET], axis=1)
-    y = train[TARGET]
+    y = encode_target(train)
     test_id = test[ID]
     X_test = test.drop([ID], axis=1)
     del train, test
@@ -637,14 +633,13 @@ def main():
           f"| X={X.shape} X_test={X_test.shape}", flush=True)
 
     # ── CV (全モデル共通・変更禁止) ────────────────────────────────────────
-    skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
     oof_preds = np.zeros(len(X))
     test_preds = np.zeros(len(X_test))
     fold_scores = []
     n_run = 0
     t_all = time.time()
 
-    for fold, (tr_idx, val_idx) in enumerate(skf.split(X, y), 1):
+    for fold, (tr_idx, val_idx) in enumerate(make_folds(y), 1):
         if fold > args.folds:
             break
         if args.subsample < 1.0:

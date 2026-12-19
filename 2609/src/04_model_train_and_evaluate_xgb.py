@@ -24,12 +24,11 @@ import time
 import numpy as np
 import pandas as pd
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold
 from xgboost import XGBClassifier
 
-fe = importlib.import_module("03_feature_engineering_xgb")
+from common import ID, TARGET, encode_target, load_data, make_folds
 
-TARGET = "Will_Buy_EV"
+fe = importlib.import_module("03_feature_engineering_xgb")
 
 
 # fold によらない部分(生の列・digit・Count)と、Target Encoding のキーの整数コードを作る
@@ -60,14 +59,13 @@ def fold_matrices(prep, y, tr_idx, va_idx):
 
 # XGBoost を 5-fold で学習し、OOF 予測と test 予測を返す
 def run_cv(args):
-    train = pd.read_csv("data/train.csv")
-    test = pd.read_csv("data/test.csv")
+    train, test = load_data()
     if args.sample < 1.0:
         train = train.sample(frac=args.sample, random_state=42).reset_index(drop=True)
-    y = (train[TARGET] == "Yes").astype(int)
+    y = encode_target(train)
 
     prep = prepare(train, test)
-    splits = list(StratifiedKFold(n_splits=5, shuffle=True, random_state=42).split(prep[0], y))[: args.folds]
+    splits = make_folds(y)[: args.folds]
 
     params = dict(random_state=42, tree_method="hist", n_jobs=args.n_jobs)
     if args.max_bin is not None:
@@ -137,7 +135,7 @@ def run_cv(args):
 def save_artifacts(test, oof, test_pred, importances, feat_names, auc, suffix=""):
     for d in ("submit", "oof", "importance"):
         os.makedirs(d, exist_ok=True)
-    pd.DataFrame({"id": test["id"], TARGET: test_pred}).to_csv(f"submit/submission_xgb{suffix}.csv", index=False)
+    pd.DataFrame({ID: test[ID], TARGET: test_pred}).to_csv(f"submit/submission_xgb{suffix}.csv", index=False)
     np.save(f"oof/oof_xgb{suffix}.npy", oof)
     np.save(f"oof/pred_xgb{suffix}.npy", test_pred)
 

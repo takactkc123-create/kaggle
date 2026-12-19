@@ -23,7 +23,8 @@ import numpy as np
 import pandas as pd
 from catboost import CatBoostClassifier
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold
+
+from common import ID, TARGET, encode_target, load_data, make_folds
 
 fe = importlib.import_module("03_feature_engineering_catboost")
 
@@ -86,11 +87,10 @@ def fold_matrices(prep, y: np.ndarray, tr_idx, va_idx):
 def main() -> None:
     args = parse_args()
     t0 = time.time()
-    train = pd.read_csv("data/train.csv")
-    test = pd.read_csv("data/test.csv")
+    train, test = load_data()
     if args.rows and args.rows < len(train):
         train = train.sample(n=args.rows, random_state=42).reset_index(drop=True)
-    y = (train[fe.TARGET] == "Yes").astype(int).to_numpy()
+    y = encode_target(train).to_numpy()
 
     prep = prepare(train, test)
     print(f"[{args.tag or 'catboost'}] rows={len(train)} te_keys={len(prep[4])}")
@@ -119,7 +119,7 @@ def main() -> None:
         params["subsample"] = args.subsample
 
     # 分け方は全モデル共通で常に 5。--folds は、そのうち何 fold を学習するかだけを決める
-    splits = list(StratifiedKFold(n_splits=5, shuffle=True, random_state=42).split(train, y))[: args.folds]
+    splits = make_folds(y)[: args.folds]
     oof_pred = np.full(len(train), np.nan)   # 学習しなかった fold の行は NaN のまま残す
     test_pred = np.zeros(len(test))
     importances, used_features = None, []
@@ -161,7 +161,7 @@ def main() -> None:
     if args.save:
         for d in ("submit", "oof", "importance"):
             os.makedirs(d, exist_ok=True)
-        pd.DataFrame({"id": test["id"], fe.TARGET: test_pred}).to_csv(
+        pd.DataFrame({ID: test[ID], TARGET: test_pred}).to_csv(
             f"submit/submission_catboost{args.out_suffix}.csv", index=False)
         np.save(f"oof/oof_catboost{args.out_suffix}.npy", oof_pred)
         np.save(f"oof/pred_catboost{args.out_suffix}.npy", test_pred)

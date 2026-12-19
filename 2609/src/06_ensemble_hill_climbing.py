@@ -20,6 +20,8 @@ import pandas as pd
 from scipy.stats import rankdata, spearmanr
 from sklearn.metrics import roc_auc_score
 
+from common import DATA_DIR, ID, TARGET, load_target
+
 # 最終構成。等しい重みで混ぜる(--search で探した重みとの差は採用基準に届かない)
 FINAL_MODELS = ("lgbm", "xgb", "realmlp")
 OUTPUT_PATH = "submit/submission_ensemble.csv"
@@ -116,7 +118,7 @@ def main():
                     help="hill climbing で混ぜ方を探す(モデル名を省くと oof/ の全候補)")
     args = ap.parse_args()
 
-    y = (pd.read_csv("data/train.csv", usecols=["Will_Buy_EV"])["Will_Buy_EV"] == "Yes").astype(int).values
+    y = load_target()
     final_oof, final_test = blend(load_candidates(FINAL_MODELS), dict.fromkeys(FINAL_MODELS, 1))
     print(f"最終構成 {' + '.join(FINAL_MODELS)}(等分) OOF AUC: {roc_auc_score(y, final_oof):.6f}")
 
@@ -124,8 +126,8 @@ def main():
         search(args.search or None, final_oof, y)
         return
 
-    test_id = pd.read_csv("data/test.csv", usecols=["id"])["id"]
-    pd.DataFrame({"id": test_id, "Will_Buy_EV": final_test}).to_csv(OUTPUT_PATH, index=False)
+    test_id = pd.read_csv(os.path.join(DATA_DIR, "test.csv"), usecols=[ID])[ID]
+    pd.DataFrame({ID: test_id, TARGET: final_test}).to_csv(OUTPUT_PATH, index=False)
     print(f"saved {OUTPUT_PATH}")
 
 

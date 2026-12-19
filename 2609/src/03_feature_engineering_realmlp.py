@@ -23,8 +23,7 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import KBinsDiscretizer
 
-TARGET = "Will_Buy_EV"
-ID = "id"
+from common import TARGET
 
 # 交互作用キー (yekenot と同一)。fold 内 TE の対象にもなる。
 IMPORTANT_COMBOS = [

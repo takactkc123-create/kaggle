@@ -19,17 +19,15 @@ import argparse
 import importlib
 import os
 import re
-import sys
 import time
 import warnings
 
 import numpy as np
 import pandas as pd
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-TARGET = "Will_Buy_EV"
+from common import encode_target, load_data, make_folds
+
 # LightGBM の「eval_set 引数は将来廃止予定」という通知は動作に影響しないので表示しない
 warnings.filterwarnings("ignore", message="The argument 'eval_set' is deprecated")
 MODELS = ("lgbm", "xgb", "catboost")
@@ -121,10 +119,9 @@ def main():
     ap.add_argument("--top", type=int, default=10, help="表示する列の数")
     args = ap.parse_args()
 
-    train = pd.read_csv("data/train.csv")
-    test = pd.read_csv("data/test.csv")
-    y = (train[TARGET] == "Yes").astype(int).to_numpy()
-    tr_idx, va_idx = next(StratifiedKFold(n_splits=5, shuffle=True, random_state=42).split(train, y))
+    train, test = load_data()
+    y = encode_target(train).to_numpy()
+    tr_idx, va_idx = make_folds(y)[0]
     os.makedirs("importance", exist_ok=True)
 
     for model in args.models:

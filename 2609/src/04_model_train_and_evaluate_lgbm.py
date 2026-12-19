@@ -27,12 +27,10 @@ import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold
+
+from common import ID, N_SPLITS, SEED, TARGET, encode_target, load_data, make_folds
 
 fe = importlib.import_module("03_feature_engineering_lgbm")
-
-N_SPLITS = 5  # fold の分け方は全モデル共通。変更禁止
-SEED = 42
 
 
 # コマンドライン引数の定義を作る
@@ -101,19 +99,18 @@ def main():
     args = build_parser().parse_args()
     t0 = time.time()
 
-    train, test = fe.load_data()
+    train, test = load_data()
     if args.sample < 1.0:
         idx = train.sample(frac=args.sample, random_state=SEED).index.sort_values()
         train = train.loc[idx].reset_index(drop=True)
-    y = (train[fe.TARGET] == "Yes").astype(int).to_numpy()
+    y = encode_target(train).to_numpy()
 
     prep = prepare(train, test)
-    skf = StratifiedKFold(n_splits=N_SPLITS, shuffle=True, random_state=SEED)
     oof = np.full(len(train), np.nan)
     test_pred = np.zeros(len(test))
     importance, feat_names, best_iters, n_used = None, None, [], 0
 
-    for fold, (tr_idx, va_idx) in enumerate(skf.split(train, y)):
+    for fold, (tr_idx, va_idx) in enumerate(make_folds(y)):
         if fold >= args.folds:
             break
         X_tr, X_va, X_te = fold_matrices(prep, y, tr_idx, va_idx, n_inner=args.inner)
@@ -165,7 +162,7 @@ def main():
             os.makedirs(d, exist_ok=True)
         np.save(f"oof/oof_{tag}.npy", oof)
         np.save(f"oof/pred_{tag}.npy", test_pred)
-        pd.DataFrame({"id": test["id"], fe.TARGET: test_pred}).to_csv(f"submit/submission_{tag}.csv", index=False)
+        pd.DataFrame({ID: test[ID], TARGET: test_pred}).to_csv(f"submit/submission_{tag}.csv", index=False)
 
         import matplotlib
         matplotlib.use("Agg")

@@ -19,9 +19,10 @@ import glob
 import os
 
 import numpy as np
-import pandas as pd
 from scipy import stats
 from sklearn.metrics import roc_auc_score
+
+from common import load_target
 
 SEARCH_DIRS = ["oof", "experiments_rejected", "experiments_rejected/digit_ab"]
 
@@ -100,7 +101,7 @@ def main():
     ap.add_argument("--all", action="store_true", help="oof/ の全候補を base と比較")
     args = ap.parse_args()
 
-    y = (pd.read_csv("data/train.csv")["Will_Buy_EV"] == "Yes").astype(int).values
+    y = load_target()
     base_path = resolve(args.base)
     p_base = np.load(base_path)
 

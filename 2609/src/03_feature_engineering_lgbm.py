@@ -15,37 +15,11 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold
 
-TARGET = "Will_Buy_EV"
-
-NUMERIC_COLS = [
-    "Age",
-    "Annual_Income_USD",
-    "Daily_Commute_km",
-    "Number_of_Cars_Owned",
-    "Charging_Stations_Near_Home",
-    "Charging_Stations_Near_Work",
-    "Environmental_Concern_Level",
-]
-
-CATEGORICAL_COLS = [
-    "Gender",
-    "City_Type",
-    "Current_Car_Type",
-    "Home_Charging_Possible",
-    "Subsidy_Available",
-    "Range_Anxiety_Level",
-]
+from common import CATEGORICAL_COLS, NUMERIC_COLS
 
 # --------------------------------------------------------------------------
-# 1. 読み込みと型の変換
+# 1. 型の変換
 # --------------------------------------------------------------------------
-# train.csv と test.csv を読み込む
-def load_data(data_dir: str = "data"):
-    train = pd.read_csv(f"{data_dir}/train.csv")
-    test = pd.read_csv(f"{data_dir}/test.csv")
-    return train, test
-
-
 # カテゴリ列を train・test 共通の水準で category 型にする
 def make_categorical(train: pd.DataFrame, test: pd.DataFrame, cols=None):
     cols = CATEGORICAL_COLS if cols is None else cols

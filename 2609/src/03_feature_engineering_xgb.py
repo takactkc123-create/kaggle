@@ -14,26 +14,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-TARGET = "Will_Buy_EV"
-
-NUMERIC_COLS = [
-    "Age",
-    "Annual_Income_USD",
-    "Daily_Commute_km",
-    "Number_of_Cars_Owned",
-    "Charging_Stations_Near_Home",
-    "Charging_Stations_Near_Work",
-    "Environmental_Concern_Level",
-]
-
-CATEGORICAL_COLS = [
-    "Gender",
-    "City_Type",
-    "Current_Car_Type",
-    "Home_Charging_Possible",
-    "Subsidy_Available",
-    "Range_Anxiety_Level",
-]
+from common import CATEGORICAL_COLS, NUMERIC_COLS
 
 # ---------------------------------------------------------------------------
 # 1. カテゴリ列

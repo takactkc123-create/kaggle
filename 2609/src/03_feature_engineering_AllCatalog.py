@@ -22,32 +22,11 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold
 
-TARGET = "Will_Buy_EV"
-
-NUMERIC_COLS = [
-    "Age",
-    "Annual_Income_USD",
-    "Daily_Commute_km",
-    "Number_of_Cars_Owned",
-    "Charging_Stations_Near_Home",
-    "Charging_Stations_Near_Work",
-    "Environmental_Concern_Level",
-]
-
-CATEGORICAL_COLS = [
-    "Gender",
-    "City_Type",
-    "Current_Car_Type",
-    "Home_Charging_Possible",
-    "Subsidy_Available",
-    "Range_Anxiety_Level",
-]
-
+from common import CATEGORICAL_COLS, NUMERIC_COLS, ROOT, TARGET
 
 # ============================================================================
 # 1. 列名の出力 / 2. 採否表
 # ============================================================================
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, "docs")
 
 # 生データの13列(id / 目的変数を除く)
@@ -144,7 +123,6 @@ ADOPTED, REJECTED, SUPPORT = "〇", "✖", "—"
 # (モジュール, 関数名) -> (記号, 根拠)
 FUNC_STATUS = {
     # ---- 03_feature_engineering_lgbm.py (本番: 04 が te_plan() どおりに必要な列だけ作る) ----
-    ("03_feature_engineering_lgbm", "load_data"):               (SUPPORT,  "読み込み"),
     ("03_feature_engineering_lgbm", "make_categorical"):        (ADOPTED,  "native category として渡す"),
     ("03_feature_engineering_lgbm", "make_key_frame"):          (ADOPTED,  "TE / Count のキー生成"),
     ("03_feature_engineering_lgbm", "add_digit_features"):      (ADOPTED,  "15列(うち元の列と同じ2列は dedup で除外)"),
