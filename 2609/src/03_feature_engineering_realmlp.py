@@ -1,20 +1,13 @@
-"""RealMLP (NN) 用の特徴量エンジニアリング関数群.
+"""RealMLP 用の特徴量を作る関数。
 
-方針:
-- ベースは yekenot「PS|S6|E9: RealMLP · PyTorch」(Kaggle 公開ノートブック、Apache License 2.0)の前処理。
+ここには関数と定数だけを置く。実行は `04_model_train_and_evaluate_realmlp.py` が行う。
+
+- 出典: yekenot「PS|S6|E9: RealMLP · PyTorch」(Kaggle 公開ノートブック、Apache License 2.0)の前処理。
   https://www.kaggle.com/code/yekenot/ps-s6-e9-realmlp-pytorch
-  この前処理から、特徴量の一部を追加・削除して変更している。ライセンス全文は licenses/Apache-2.0.txt。
-- GBDT(03 の lgbm / xgb / catboost)とは意図的に別系統の前処理を使い、
-  OOF の非相関性 (多様性) を稼ぐことを目的とする。
-- NN 向けなので「カテゴリは整数コード化して embedding / one-hot」「数値は robust scaling」
-  という分業になる。数値列のスケーリングは学習側 (NumericalPreprocessor) が担当する。
-
-重要な規約:
-- ここには「関数」しか置かない (CLAUDE.md のファイル構成規約)。実行は 04_model_train_and_evaluate_realmlp.py。
-- Target Encoding はリーク防止のため fold 内で fit する。ここでは行わない
-  (04_model_train_and_evaluate_realmlp.py 側で sklearn TargetEncoder を fold 内適用)。
-- ここで行う factorize / KBins / count encoding は「目的変数を使わない」変換なので
-  train 全体で fit してよい (リークしない)。
+  特徴量の一部を追加・削除している。ライセンス全文は licenses/Apache-2.0.txt
+- GBDT とは別系統の前処理にして、予測の相関を下げる(アンサンブルのため)
+- ここの変換は目的変数を使わないので、train 全体で作ってもリークしない
+- Target Encoding(fold 内)と数値のスケーリングは 04 が行う
 """
 
 from __future__ import annotations
@@ -25,17 +18,16 @@ from sklearn.preprocessing import KBinsDiscretizer
 
 from common import TARGET
 
-# 交互作用キー (yekenot と同一)。fold 内 TE の対象にもなる。
+# 交互作用のキー(yekenot と同じ)。fold 内の Target Encoding にも使う
 IMPORTANT_COMBOS = [
     ("Annual_Income_USD", "Range_Anxiety_Level"),
     ("Age", "Range_Anxiety_Level"),
 ]
 
-# KBinsDiscretizer(quantile) の設定 (yekenot と同一)
+# ビン分割の設定(yekenot と同じ)
 BIN_CONFIG = {"Annual_Income_USD": [400, 600, 800, 900, 1100]}
 
 
-# RealMLP 用の特徴量(カテゴリ化・Smooth Keys・ビン・組み合わせキーなど)を作る
 def build_features(
     df: pd.DataFrame,
     cat_cols: list[str],
@@ -45,20 +37,14 @@ def build_features(
     orig: pd.DataFrame | None = None,
     extra_combos: list | None = None,
 ):
-    """yekenot RealMLP カーネルの feature_engineering を再実装した関数.
+    """RealMLP 用の特徴量を作り、(df, カテゴリ列, 数値列, 組み合わせキー) を返す。
 
-    Parameters
-    ----------
-    df : 変換対象 (id / target を落とした後の DataFrame)
-    cat_cols, num_cols : 元データの文字列列 / 数値列
-    category_map : fit=True で学習された変換器を貯めこむ dict (呼び出し側が保持)
-    fit : True なら category_map を構築、False なら再利用
-    orig : 元データ (EV_Adoption_and_Range_Anxiety_Dataset.csv)。None なら org_mean をスキップ
+    yekenot の公開ノートブックの feature_engineering をもとにしている。
+
+    df : id と目的変数を除いた DataFrame
+    category_map : fit=True で作った変換を入れる dict。fit=False ではこれを使い回す
+    orig : 元データ。None なら org_mean の列を作らない
     extra_combos : 組み合わせキーに足す列の組(自宅充電の可否 × 自宅スタンド数など)
-
-    Returns
-    -------
-    (df, new_cat_cols, new_num_cols, combo_names)
     """
     df = df.copy()
 
@@ -105,7 +91,7 @@ def build_features(
     ).astype("int64")
 
     # ── 元データ由来の target mean (org_mean) ────────────────────────────
-    #    元データはコンペ train/test と別データなのでリークにならない。
+    #    train・test とは別のデータなのでリークしない。
     if orig is not None:
         for col in ["Annual_Income_USD"]:
             df[f"_{col}_mean_target_orig"] = (
@@ -164,9 +150,8 @@ def build_features(
     return df, new_cat_cols, new_num_cols, combo_names
 
 
-# 元データを読み込み、目的変数を 0/1 にして返す(なければ None)
 def load_orig(path: str) -> pd.DataFrame | None:
-    """元データを読み込み target を 0/1 化して返す。無ければ None。"""
+    """元データを読み込み、目的変数を 0/1 にして返す。ファイルがなければ None。"""
     import os
 
     if not os.path.exists(path):

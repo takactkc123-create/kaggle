@@ -28,8 +28,8 @@ from common import ID, encode_target, load_data, make_folds, save_importance, sa
 fe = importlib.import_module("03_feature_engineering_catboost")
 
 
-# コマンドライン引数の定義を作る
 def build_parser() -> argparse.ArgumentParser:
+    """コマンドライン引数を定義する。"""
     p = argparse.ArgumentParser()
     p.add_argument("--folds", type=int, default=5, help="実際に学習する fold 数(分け方は常に 5)")
     p.add_argument("--iters", type=int, default=0, help="0 = CatBoost の既定(1000)")
@@ -54,8 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-# fold によらない部分(生の列・digit・Smooth Keys・catify)を作る
 def prepare(train: pd.DataFrame, test: pd.DataFrame):
+    """fold によらない列(生の列・digit・Smooth Keys・catify)を作る。"""
     base_cols = fe.NUMERIC_COLS + fe.CATEGORICAL_COLS
     X, X_test = train[base_cols].copy(), test[base_cols].copy()
 
@@ -72,8 +72,8 @@ def prepare(train: pd.DataFrame, test: pd.DataFrame):
     return X, X_test, feature_cols, cat_features, fe.te_plan(sk_cols)
 
 
-# 1 つの fold の学習行・検証行・test の行列と、使う列・カテゴリ列を作る(Target Encoding は学習行だけで作る)
 def fold_matrices(prep, y: np.ndarray, tr_idx, va_idx):
+    """1 つの fold の行列(学習行・検証行・test)と、使う列・カテゴリ列を作る。Target Encoding は学習行だけで作る。"""
     X, X_test, feature_cols, cat_features, plan = prep
     X_tr, X_va, X_te = X.iloc[tr_idx].copy(), X.iloc[va_idx].copy(), X_test.copy()
     new_te = fe.target_encode_plan(X_tr, X_va, X_te, y[tr_idx], plan)
@@ -82,9 +82,11 @@ def fold_matrices(prep, y: np.ndarray, tr_idx, va_idx):
     return X_tr[feats], X_va[feats], X_te[feats], feats, cats
 
 
-# 引数のとおりに設定した、学習前の CatBoost を作る
 def make_model(args, cols, cats):
-    """cols は学習に使う列名、cats はそのうちのカテゴリ列(ビン数を、列の位置で指定するため)。feature_importance.py からも使う。"""
+    """引数のとおりに設定した、学習前の CatBoost を返す。feature_importance.py からも使う。
+
+    cols は学習に使う列名、cats はそのうちのカテゴリ列(ビン数を列の位置で指定するため)。
+    """
     params = dict(random_state=42, verbose=False, allow_writing_files=False)
     if args.iters:
         params["iterations"] = args.iters
@@ -117,8 +119,8 @@ def make_model(args, cols, cats):
     return CatBoostClassifier(**params)
 
 
-# CatBoost を 5-fold で学習・評価し、成果物を保存する
 def main() -> None:
+    """CatBoost を 5-fold で学習・評価し、成果物を保存する。"""
     args = build_parser().parse_args()
     t0 = time.time()
     train, test = load_data()

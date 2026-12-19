@@ -1,15 +1,13 @@
-"""2つの OOF 予測を paired DeLong 検定で比較する。
+"""2 つの OOF 予測を paired DeLong 検定で比べる。
 
-全モデルが同じ fold 分割 (StratifiedKFold(5, shuffle=True, random_state=42)) を使っているため、
-2つの予測は「まったく同じ行・同じ分割」で作られている。DeLong 検定はこの対応関係を利用して
-AUC の差の標準誤差を直接求めるので、AUC を別々に眺めるより桁違いに細かく差を見分けられる
-(ノイズ床 0.00015 -> 0.00003 程度)。
+全モデルが同じ fold 分割なので、2 つの予測は同じ行どうしで比べられる。この対応関係を使うと共通のノイズが消え、
+見分けられる AUC の差の下限が 0.00015 から 0.00003 程度になる。
 
 使い方:
     uv run src/07_compare_predictions.py <base> <new> [<new2> ...]
     uv run src/07_compare_predictions.py --all <base>     # base と他の全候補を比較
 
-<base>/<new> は oof/oof_<name>.npy の <name>、または .npy への直接パス。
+<base>/<new> は oof/oof_<name>.npy の <name>、または .npy へのパス。
 
 参考: Sun & Xu (2014) の高速 DeLong 実装。
 """
@@ -27,9 +25,8 @@ from common import load_target
 SEARCH_DIRS = ["oof", "experiments_rejected", "experiments_rejected/digit_ab"]
 
 
-# 同順位を平均順位として扱う順位(midrank)を求める
 def _midrank(x):
-    """同順位を平均順位で扱う midrank。DeLong の分散計算に必要。"""
+    """同順位を平均順位で扱う順位(midrank)を返す。DeLong の分散計算に使う。"""
     order = np.argsort(x)
     x_sorted = x[order]
     n = len(x)
@@ -46,12 +43,8 @@ def _midrank(x):
     return out
 
 
-# 複数の予測の AUC と、その共分散行列を求める
 def delong_cov(preds, y):
-    """複数の予測について AUC と、その共分散行列を返す。
-
-    preds : (k, n) の予測値、y : (n,) の 0/1 ラベル
-    """
+    """複数の予測 preds (k, n) の AUC と、その共分散行列を返す。y は (n,) の 0/1。"""
     pos = preds[:, y == 1]
     neg = preds[:, y == 0]
     m, n = pos.shape[1], neg.shape[1]
@@ -68,9 +61,8 @@ def delong_cov(preds, y):
     return aucs, np.atleast_2d(cov)
 
 
-# 2 つの予測の AUC の差・標準誤差・z 値・p 値を返す
 def paired_test(y, p_base, p_new):
-    """AUC の差・標準誤差・z 値・両側 p 値を返す。"""
+    """2 つの予測の AUC・差・標準誤差・z 値・両側 p 値を返す。"""
     aucs, cov = delong_cov(np.vstack([p_base, p_new]), y)
     diff = aucs[1] - aucs[0]
     var = cov[0, 0] + cov[1, 1] - 2 * cov[0, 1]
@@ -80,9 +72,8 @@ def paired_test(y, p_base, p_new):
     return aucs[0], aucs[1], diff, se, z, p
 
 
-# 名前またはパスから予測ファイル(.npy)のパスを引く
 def resolve(name):
-    """名前またはファイルパスから .npy のパスを引く。"""
+    """名前またはパスから、予測ファイル(.npy)のパスを返す。"""
     if name.endswith(".npy") and os.path.exists(name):
         return name
     for d in SEARCH_DIRS:
@@ -93,8 +84,8 @@ def resolve(name):
     raise SystemExit(f"見つかりません: {name}")
 
 
-# 基準と比較対象の予測を読み、DeLong 検定の結果を表示する
 def main():
+    """基準と比較対象の予測を読み、DeLong 検定の結果を表示する。"""
     ap = argparse.ArgumentParser()
     ap.add_argument("base", help="比較の基準となる OOF の名前")
     ap.add_argument("new", nargs="*", help="比較対象(複数可)")
@@ -120,7 +111,7 @@ def main():
     for name in targets:
         p_new = np.load(resolve(name))
         a0, a1, diff, se, z, p = paired_test(y, p_base, p_new)
-        # happyc0der の採否規則: 差分 >= +0.00008 かつ z >= 3
+        # 採用基準: 差分 >= +0.00008 かつ z >= 3
         if diff >= 8e-5 and z >= 3:
             verdict = "採用"
         elif diff <= -8e-5 and z <= -3:

@@ -33,8 +33,8 @@ warnings.filterwarnings("ignore", message="The argument 'eval_set' is deprecated
 MODELS = ("lgbm", "xgb", "catboost")
 
 
-# fold 1 の学習行・検証行の行列を、本番(04)と同じ関数で作る
 def fold1_matrices(model, train, test, y, tr_idx, va_idx):
+    """fold 1 の学習行・検証行の行列を、本番(04)と同じ関数で作る。"""
     m04 = importlib.import_module(f"04_model_train_and_evaluate_{model}")
     if model == "lgbm":
         X_tr, X_va, _ = m04.fold_matrices(m04.prepare(train, test), y, tr_idx, va_idx)
@@ -46,8 +46,8 @@ def fold1_matrices(model, train, test, y, tr_idx, va_idx):
     return X_tr, X_va, cats
 
 
-# fold 1 を本番と同じパラメータで学習し、列ごとの重要度(割合)を返す
 def importance_of(model, X_tr, y_tr, X_va, y_va, cats):
+    """fold 1 を本番と同じ設定で学習し、列ごとの重要度(割合)を返す。"""
     m04 = importlib.import_module(f"04_model_train_and_evaluate_{model}")
     args = m04.build_parser().parse_args(importlib.import_module("05_hyperparameter_tuning").FIXED[model])
     cols = list(X_tr.columns)
@@ -70,8 +70,8 @@ def importance_of(model, X_tr, y_tr, X_va, y_va, cats):
     return (share / share.sum() * 100).sort_values(ascending=False), auc
 
 
-# 列の種類(元の列 / Target Encoding / Count / digit / Smooth Keys の Target Encoding など)を返す
 def kind_of(col: str) -> str:
+    """列の種類(元の列・Target Encoding・Count・digit など)を返す。"""
     if "_sk_" in col or col.startswith(("te_sk_", "inc_f", "commute_f")) or "_sk" in col:
         return "Smooth Keys の Target Encoding"
     if col.startswith("te") or col.endswith(("_tea", "_te10", "_te100")):
@@ -84,6 +84,7 @@ def kind_of(col: str) -> str:
 
 
 def main():
+    """GBDT 3 種の重要度を求めて保存する。"""
     ap = argparse.ArgumentParser()
     ap.add_argument("models", nargs="*", default=list(MODELS), choices=MODELS)
     ap.add_argument("--top", type=int, default=10, help="表示する列の数")

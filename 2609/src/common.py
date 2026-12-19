@@ -44,31 +44,29 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(ROOT, "data")
 
 
-# train.csv と test.csv を読み込む
 def load_data():
+    """train.csv と test.csv を読み込む。"""
     return pd.read_csv(os.path.join(DATA_DIR, "train.csv")), pd.read_csv(os.path.join(DATA_DIR, "test.csv"))
 
 
-# 目的変数の Yes / No を 1 / 0 にする
 def encode_target(train: pd.DataFrame) -> pd.Series:
+    """目的変数の Yes / No を 1 / 0 にする。"""
     return (train[TARGET] == "Yes").astype(int)
 
 
-# 目的変数だけを読み込む(保存済みの予測を評価するとき用)
 def load_target() -> np.ndarray:
+    """目的変数だけを読み込む(保存済みの予測の評価用)。"""
     return encode_target(pd.read_csv(os.path.join(DATA_DIR, "train.csv"), usecols=[TARGET])).to_numpy()
 
 
-# 5 つの fold の (学習行の番号, 検証行の番号) を返す
 def make_folds(y) -> list[tuple[np.ndarray, np.ndarray]]:
-    """購入率が各 fold でそろうように分ける。分け方は y の並びだけで決まる。"""
+    """5 つの fold の (学習行の番号, 検証行の番号) を返す。購入率は各 fold でそろえる。"""
     skf = StratifiedKFold(n_splits=N_SPLITS, shuffle=True, random_state=SEED)
     return list(skf.split(np.zeros(len(y)), y))
 
 
-# OOF 予測・test 予測・提出ファイルを保存する
 def save_predictions(name: str, test_id, oof, test_pred) -> None:
-    """oof/oof_<name>.npy・oof/pred_<name>.npy・submit/submission_<name>.csv に書く。"""
+    """oof/oof_<name>.npy・oof/pred_<name>.npy・submit/submission_<name>.csv を保存する。"""
     for d in ("oof", "submit"):
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)
     np.save(os.path.join(ROOT, "oof", f"oof_{name}.npy"), oof)
@@ -78,9 +76,8 @@ def save_predictions(name: str, test_id, oof, test_pred) -> None:
     print(f"saved oof/oof_{name}.npy, oof/pred_{name}.npy, submit/submission_{name}.csv", flush=True)
 
 
-# 特徴量の重要度を、全列の CSV と上位 40 列の棒グラフにして保存する
 def save_importance(name: str, columns, values, title: str, xlabel: str) -> None:
-    """importance/importance_<name>.csv・.png に書く。"""
+    """importance/importance_<name>.csv(全列)と .png(上位 40 列)を保存する。"""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt

@@ -9,7 +9,7 @@ StratifiedKFold(n_splits=5, shuffle=True, random_state=42) で学習する。--s
     + Count(年収・通勤距離)
     + Target Encoding(fe.te_plan(): 数値7列・Smooth Keys 4本・自宅充電 × 自宅スタンド数。fold 内で Out-of-Fold)
 
-交互作用の制約(--interaction income。2026-09-29 採用): 年収系の列とそれ以外の列を、同じ木の枝で組み合わせない
+交互作用の制約(--interaction income): 年収系の列とそれ以外の列を、同じ木の枝で組み合わせない
 
 例
     uv run src/04_model_train_and_evaluate_lgbm.py --max_bin 1024 --feature_fraction 0.3 --max_depth 5 \\
@@ -32,8 +32,8 @@ from common import ID, N_SPLITS, SEED, encode_target, load_data, make_folds, sav
 fe = importlib.import_module("03_feature_engineering_lgbm")
 
 
-# コマンドライン引数の定義を作る
 def build_parser():
+    """コマンドライン引数を定義する。"""
     p = argparse.ArgumentParser()
     p.add_argument("--folds", type=int, default=N_SPLITS, help="実際に学習する fold 数(分け方は常に 5)")
     p.add_argument("--n_estimators", type=int, default=100)
@@ -51,14 +51,14 @@ def build_parser():
     p.add_argument("--save", action="store_true", help="提出ファイル・OOF・重要度を保存する")
     p.add_argument("--tag", default="lgbm", help="成果物のファイル名(oof/oof_<tag>.npy など)")
     p.add_argument("--interaction", choices=["none", "income"], default="none",
-                   help="交互作用の制約。income=年収系の列と他の列を同じ木の枝で組み合わせない(本番は income。2026-09-29 採用)")
+                   help="交互作用の制約。income=年収系の列と他の列を同じ木の枝で組み合わせない(本番は income)")
     p.add_argument("--dump-features", action="store_true",
                    help="学習せず、fold 1 の列名を docs/features_<tag>.json に書いて終了する")
     return p
 
 
-# fold によらない部分(生の列・digit・Count)と、Target Encoding のキーを作る
 def prepare(train: pd.DataFrame, test: pd.DataFrame):
+    """fold によらない列(生の列・digit・Count)と、Target Encoding のキーを作る。"""
     train_c, test_c = fe.make_categorical(train, test)
     keys_tr, keys_te = fe.make_key_frame(train, test)
     keys_tr, keys_te = fe.add_smooth_keys(keys_tr, train), fe.add_smooth_keys(keys_te, test)
@@ -73,8 +73,8 @@ def prepare(train: pd.DataFrame, test: pd.DataFrame):
     return static_tr, static_te, keys_tr, keys_te
 
 
-# 1 つの fold の学習行・検証行・test の行列を作る(Target Encoding は学習行だけで作る)
 def fold_matrices(prep, y: np.ndarray, tr_idx, va_idx, n_inner: int = 5):
+    """1 つの fold の行列(学習行・検証行・test)を作る。Target Encoding は学習行だけで作る。"""
     static_tr, static_te, keys_tr, keys_te = prep
     te_tr, (te_va, te_te) = fe.target_encode_plan(
         keys_tr.iloc[tr_idx], y[tr_idx], [keys_tr.iloc[va_idx], keys_te], fe.te_plan(), n_inner=n_inner, seed=SEED)
@@ -84,18 +84,22 @@ def fold_matrices(prep, y: np.ndarray, tr_idx, va_idx, n_inner: int = 5):
     return X_tr, X_va, X_te
 
 
-# 交互作用の制約のグループ(列の番号のリスト)。年収系の列(年収・その Smooth Keys・digit・Count・TE)と、それ以外に分ける
 def interaction_groups(cols, mode="income"):
-    """同じグループの列どうしだけが、同じ木の枝で組み合わさる。補助金・環境意識が分割の大半を占めるなか、
-    年収の細部を別の枝で学ばせる(2026-09-29 採用。単体 +0.000091, z=+4.21 / アンサンブル +0.000047, z=+6.50)。"""
+    """列番号を、年収系の列(Smooth Keys・digit などを含む)とそれ以外の 2 グループに分ける。
+
+    同じ木の枝で組み合わせるのは、同じグループの列だけになる。
+    分割の大半を補助金・環境意識が占めるので、年収の細部を別の枝で学ばせる。
+    """
     assert mode == "income", mode
     inc = [i for i, c in enumerate(cols) if "Annual_Income_USD" in c or "sk_inc" in c]
     return [inc, [i for i in range(len(cols)) if i not in inc]]
 
 
-# 引数のとおりに設定した、学習前の LightGBM を作る
 def make_model(args, cols):
-    """cols は学習に使う列名(交互作用の制約を、列の位置で指定するため)。feature_importance.py からも使う。"""
+    """引数のとおりに設定した、学習前の LightGBM を返す。feature_importance.py からも使う。
+
+    cols は学習に使う列名(交互作用の制約を列の位置で指定するため)。
+    """
     params = dict(random_state=SEED, verbosity=-1, n_estimators=args.n_estimators, learning_rate=args.learning_rate,
                   num_leaves=args.num_leaves, max_bin=args.max_bin, n_jobs=args.n_jobs)
     if args.feature_fraction < 1.0:
@@ -107,8 +111,8 @@ def make_model(args, cols):
     return LGBMClassifier(**params)
 
 
-# LightGBM を 5-fold で学習・評価し、成果物を保存する
 def main():
+    """LightGBM を 5-fold で学習・評価し、成果物を保存する。"""
     args = build_parser().parse_args()
     t0 = time.time()
 

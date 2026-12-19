@@ -27,11 +27,10 @@ FINAL_MODELS = ("lgbm", "xgb", "realmlp")
 OUTPUT_PATH = "submit/submission_ensemble.csv"
 
 
-# oof/ の予測を読み、順位に変換する
 def load_candidates(names=None):
-    """{モデル名: (OOF の順位, test の順位)} を返す。names を省くと oof/ の全候補を読む。
+    """oof/ の予測を読み、{モデル名: (OOF の順位, test の順位)} を返す。names を省くと全候補を読む。
 
-    モデルごとに確率の散らばり方が違うので、順位にそろえてから混ぜる。
+    確率の散らばり方がモデルごとに違うので、順位にそろえてから混ぜる。
     """
     if names is None:
         names = [os.path.basename(f)[4:-4] for f in sorted(glob.glob("oof/oof_*.npy"))]
@@ -49,18 +48,16 @@ def load_candidates(names=None):
     return cands
 
 
-# 重みつきの平均で混ぜる
 def blend(cands, weights):
-    """重みつきで平均した (OOF, test) を返す。重みは合計が 1 でなくてもよい。"""
+    """重みつきで平均した (OOF, test) を返す。重みの合計は 1 でなくてもよい。"""
     total = sum(weights.values())
     return tuple(sum(w * cands[n][i] for n, w in weights.items()) / total for i in (0, 1))
 
 
-# hill climbing(貪欲法)で混ぜ方を探す
 def hill_climb(cands, y, max_steps=15):
-    """足すと OOF AUC が最も上がる候補を1つずつ選び、{モデル名: 選ばれた回数} を返す。
+    """足すと OOF AUC が最も上がる候補を 1 つずつ選び、{モデル名: 選ばれた回数} を返す。
 
-    同じ候補を何度選んでもよく、選ばれた回数がそのまま重みになる。
+    同じ候補を何度選んでもよく、選ばれた回数が重みになる。
     """
     selected, cur_sum, best_auc = [], np.zeros(len(y)), 0.0
     for step in range(max_steps):
@@ -75,10 +72,10 @@ def hill_climb(cands, y, max_steps=15):
     return {n: selected.count(n) for n in dict.fromkeys(selected)}
 
 
-# 選ばれたモデル同士と、選ばれなかった候補の似かたを表示する
 def report_correlation(cands, picked, y):
-    """順位相関を表示する。低いほど予測の間違え方が違い、混ぜる効果が出やすい。"""
+    """選ばれたモデル同士と、選ばれなかった候補の順位相関を表示する。低いほど混ぜる効果が出やすい。"""
     def corr(a, b):
+        """2 つのモデルの順位相関を返す。"""
         return spearmanr(cands[a][0], cands[b][0]).statistic
 
     print("\n=== 選ばれたモデル間の順位相関(低いほど多様)===")
@@ -92,9 +89,8 @@ def report_correlation(cands, picked, y):
             print(f"  {n:20s} 最大の相関 {closest[n]:.5f}  (単体 {roc_auc_score(y, cands[n][0]):.6f})")
 
 
-# 混ぜ方を探し、最終構成との差を検定する(提出ファイルは作らない)
 def search(names, final_oof, y):
-    """hill climbing の結果と、最終構成との DeLong 検定の結果を表示する。"""
+    """hill climbing で混ぜ方を探し、最終構成との差を DeLong 検定する。提出ファイルは作らない。"""
     cands = load_candidates(names)
     print("\n=== 候補 ===")
     aucs = {n: roc_auc_score(y, oof) for n, (oof, _) in cands.items()}
@@ -113,6 +109,7 @@ def search(names, final_oof, y):
 
 
 def main():
+    """最終構成の提出ファイルを作る。--search のときは混ぜ方の探索だけを行う。"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--search", nargs="*", metavar="MODEL",
                     help="hill climbing で混ぜ方を探す(モデル名を省くと oof/ の全候補)")

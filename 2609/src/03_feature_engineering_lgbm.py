@@ -20,8 +20,8 @@ from common import CATEGORICAL_COLS, NUMERIC_COLS
 # --------------------------------------------------------------------------
 # 1. 型の変換
 # --------------------------------------------------------------------------
-# カテゴリ列を train・test 共通の水準で category 型にする
 def make_categorical(train: pd.DataFrame, test: pd.DataFrame, cols=None):
+    """カテゴリ列を、train・test 共通の水準で category 型にする。"""
     cols = CATEGORICAL_COLS if cols is None else cols
     train = train.copy()
     test = test.copy()
@@ -32,9 +32,8 @@ def make_categorical(train: pd.DataFrame, test: pd.DataFrame, cols=None):
     return train, test
 
 
-# 13 列すべてを値のまま整数キーにしたフレームを作る
 def make_key_frame(train: pd.DataFrame, test: pd.DataFrame):
-    """数値列は丸めず、値そのものをキーにする(厳密値 Target Encoding のため)。カテゴリ列は整数コードにする。"""
+    """13 列すべてを整数のキーにする。数値は丸めない(厳密値 Target Encoding のため)。"""
     keys_tr = pd.DataFrame(index=train.index)
     keys_te = pd.DataFrame(index=test.index)
     for c in NUMERIC_COLS:
@@ -53,17 +52,13 @@ def make_key_frame(train: pd.DataFrame, test: pd.DataFrame):
 DIGIT_K = list(range(-4, 4))  # 10^-4 .. 10^3
 
 
-# 数値列を桁ごとの列(digit features)にばらす
 def add_digit_features(
     df: pd.DataFrame, cols=None, ks=None, keep: list | None = None
 ) -> pd.DataFrame:
-    """数値列ごとに、桁 k の数字 `(x // 10**k) % 10` を int8 の列にする。
+    """数値列を桁ごとの列(digit features)にする。
 
-    既定のビン数(255)では、年収の約 13,000 種類の値が 1 区間に約 52 種類ずつまとめられ、値ごとの違いが見えない。
-    桁を別の列にすると、木は値を細かく見分けられる。
-
-    値が一定の桁(整数の列の小数第4位など)は落とす。`keep` に列名を渡すと、その列だけを作る
-    (train と test で同じ列にそろえるため)。
+    既定の 255 ビンでは、年収の約 13,000 種類の値が約 52 種類ずつまとめられる。桁に分けると細かく見分けられる。
+    値が一定の桁は落とす。`keep` を渡すとその列だけを作る(train と test をそろえるため)。
     """
     cols = NUMERIC_COLS if cols is None else cols
     ks = DIGIT_K if ks is None else ks
@@ -85,11 +80,10 @@ def add_digit_features(
 # --------------------------------------------------------------------------
 # 1c. Smooth Keys(数値を粗く丸めたキー)
 # --------------------------------------------------------------------------
-# 年収・通勤距離を粗く丸めたキー(Smooth Keys)を追加する
 def add_smooth_keys(keys: pd.DataFrame, df: pd.DataFrame) -> pd.DataFrame:
-    """丸めない値のキーはそのまま残し、人数が多く購入率が安定する粗いキーを加える。
+    """年収・通勤距離を粗く丸めたキー(Smooth Keys)を追加する。
 
-    年収は整数なので、1 刻みで丸めても値そのもののキーと同じになる。そのため 10 刻みから作る。
+    粗いキーは人数が多く、購入率が安定する。年収は整数で、1 刻みは元の値と同じなので 10 刻みから作る。
     """
     keys = keys.copy()
     inc = df["Annual_Income_USD"].fillna(0).to_numpy(dtype="float64")
@@ -107,8 +101,8 @@ SMOOTH_KEYS = ["sk_inc10", "sk_inc100", "sk_inc1000", "sk_commute"]
 # --------------------------------------------------------------------------
 # 2. Count Encoding(目的変数を使わないので train + test で数える)
 # --------------------------------------------------------------------------
-# 1 列または複数列のキーを 1 本の系列にする
 def _key_series(frame: pd.DataFrame, key):
+    """1 列または複数列のキーを 1 本の系列にする。"""
     if isinstance(key, str):
         return frame[key]
     codes = None
@@ -118,9 +112,8 @@ def _key_series(frame: pd.DataFrame, key):
     return codes
 
 
-# キーの値ごとの出現回数を列にする(train と test をまとめて数える)
 def count_encode(keys_tr: pd.DataFrame, keys_te: pd.DataFrame, keys, freq: bool = True):
-    """(train 用, test 用)の DataFrame を返す。freq=True なら、回数ではなく全体に対する割合にする。"""
+    """キーの値ごとの出現回数(freq=True なら割合)を、train と test を合わせて数える。"""
     out_tr = pd.DataFrame(index=keys_tr.index)
     out_te = pd.DataFrame(index=keys_te.index)
     n_total = len(keys_tr) + len(keys_te)
@@ -143,21 +136,18 @@ def count_encode(keys_tr: pd.DataFrame, keys_te: pd.DataFrame, keys, freq: bool 
 # --------------------------------------------------------------------------
 # 3. Target Encoding(fold の学習行だけで作る)
 # --------------------------------------------------------------------------
-# キーごとの購入者数と行数を集計する
 def _te_agg(key_s: pd.Series, y: np.ndarray):
-    """平滑化の強さによらない部分なので、1 度だけ計算して使い回す。"""
+    """キーごとの購入者数と行数を集計する。平滑化の強さによらないので使い回す。"""
     g = pd.DataFrame({"k": key_s.to_numpy(), "y": y}).groupby("k", observed=True)["y"]
     return g.agg(["sum", "count"])
 
 
-# 集計から平滑化した購入率の対応表を作る
 def _te_map_from_agg(agg: pd.DataFrame, prior: float, smooth):
-    """キーごとの購入率を、人数が少ないほど全体の平均(prior)に寄せる。
+    """キーごとの購入率を、人数が少ないほど全体平均(prior)に寄せる。
 
-    `smooth` が数値なら (購入者数 + prior * m) / (人数 + m)。大きいほど強く寄せる。
-    `smooth="auto"` は sklearn の `TargetEncoder(smooth="auto")` と同じ決め方で、
-    m = p_i(1 - p_i) / (p(1 - p))(p_i はキーの購入率、p は全体の購入率)。
-    購入率が 0% や 100% に近いキーはほとんど寄せず、50% に近いキーほど寄せる。
+    - `smooth` が数値: (購入者数 + prior * m) / (人数 + m)。m が大きいほど強く寄せる
+    - `smooth="auto"`: sklearn の TargetEncoder と同じ。m = p_i(1 - p_i) / (p(1 - p))
+      (p_i はキーの購入率、p は全体の購入率)。50% に近いキーほど強く寄せる
     """
     cnt = agg["count"].to_numpy(dtype="float64")
     s = agg["sum"].to_numpy(dtype="float64")
@@ -172,15 +162,14 @@ def _te_map_from_agg(agg: pd.DataFrame, prior: float, smooth):
     return pd.Series(vals, index=agg.index)
 
 
-# 平滑化の強さを列名用の文字列にする
 def _smooth_tag(smooth) -> str:
+    """平滑化の強さを列名用の文字列にする。"""
     if isinstance(smooth, str):
         return smooth
     f = float(smooth)
     return str(int(f)) if f == int(f) else str(f)
 
 
-# fold 内で Out-of-Fold の Target Encoding を作る
 def target_encode_fold(
     keys_train_fold: pd.DataFrame,
     y_train_fold: np.ndarray,
@@ -191,16 +180,11 @@ def target_encode_fold(
     seed: int = 42,
     suffix: bool | None = None,
 ):
-    """学習行の値は、自分を含まない行の集計から作る。
+    """fold 内で Target Encoding を作り、(学習行の DataFrame, [other_frames ごとの DataFrame]) を返す。
 
-    例外は寄せる先の全体の平均(prior)で、これだけは学習行すべてから計算する。
-
-    keys_train_fold : 外側の fold の学習行のキー
-    y_train_fold    : その行の目的変数(0/1)
-    other_frames    : 学習行すべての集計を当てるフレーム(通常は [検証行, test])
-    keys            : キーの列名。複数列の組み合わせはタプルで渡す
-
-    返り値は (学習行の DataFrame, [other_frames ごとの DataFrame])。
+    学習行は自分を含まない行の集計(Out-of-Fold)、other_frames(検証行・test)は学習行すべての集計から作る。
+    例外は寄せる先の全体平均(prior)で、学習行すべてから計算する。
+    keys はキーの列名。複数列の組み合わせはタプルで渡す。
     """
     smooths = smooth if isinstance(smooth, (list, tuple)) else [smooth]
     # 列名に平滑化の接尾辞(_sauto など)を付けるか。既定は平滑化が複数のときだけ
@@ -256,12 +240,11 @@ TRIPLE_SMOOTHS = ["auto", 10.0, 100.0]
 HOME_PAIR = ("Home_Charging_Possible", "Charging_Stations_Near_Home")
 
 
-# 本番で作る Target Encoding の (キー, 平滑化) の一覧を返す。この順番がそのまま列の並び順になる
 def te_plan():
-    """数値列の順(値の種類が多い2列は平滑化3種、少ない5列は auto だけ)→ Smooth Keys 4本(3種)→ 組み合わせ1組(auto)。
+    """本番で作る Target Encoding の (キー, 平滑化) の一覧を返す。
 
     カテゴリ列には作らない(LightGBM はカテゴリのまま好きな組に分けられる)。
-    列の並び順は学習結果に影響する(列サンプリングが列の位置で決まる)ので変えないこと。
+    この順番が列の並び順になり、学習結果に影響する(列サンプリングが列の位置で決まる)ので変えないこと。
     """
     plan = [(c, TRIPLE_SMOOTHS if c in HIGH_CARD_NUMERIC else ["auto"]) for c in NUMERIC_COLS]
     plan += [(k, TRIPLE_SMOOTHS) for k in SMOOTH_KEYS]
@@ -269,9 +252,8 @@ def te_plan():
     return plan
 
 
-# キーごとに平滑化を変えて、fold 内で Out-of-Fold の Target Encoding を作る(plan の順に列を並べる)
 def target_encode_plan(keys_train_fold, y_train_fold, other_frames, plan, n_inner: int = 5, seed: int = 42):
-    """te_plan() のとおりに Target Encoding を作る。値は target_encode_fold と同じ(キーごとに独立に計算するため)。"""
+    """te_plan() の順に Target Encoding を作る。値は target_encode_fold と同じ。"""
     parts_fit, parts_other = [], [[] for _ in other_frames]
     for key, smooths in plan:
         a, bs = target_encode_fold(keys_train_fold, y_train_fold, other_frames, [key], smooth=list(smooths),

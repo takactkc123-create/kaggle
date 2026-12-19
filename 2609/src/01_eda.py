@@ -60,8 +60,8 @@ ORDER_MAP = {"City_Type": ["Rural", "Suburban", "Urban"],
              "Home_Charging_Possible": ["No", "Yes"]}
 
 
-# 現在の図を datacheck/ に保存して閉じる
 def save(name):
+    """現在の図を datacheck/ に保存して閉じる。"""
     plt.tight_layout()
     path = os.path.join(SAVE_DIR, name)
     plt.savefig(path, dpi=150)
@@ -69,14 +69,14 @@ def save(name):
     plt.close()
 
 
-# 購入率を log-odds に変換する。0/1 に張り付くと発散するのでクリップする
 def to_log_odds(p):
+    """購入率を log-odds に変換する。0/1 で発散しないようにクリップする。"""
     p = np.clip(p, 1e-6, 1 - 1e-6)
     return np.log(p / (1 - p))
 
 
-# 01-1-1: 列の一覧(列名・日本語名・型・欠損・ユニーク数)を表の画像にする
 def plot_column_table(train):
+    """01-1-1: 列の一覧(列名・日本語名・型・欠損・ユニーク数)を表の画像にする。"""
     rows = []
     for col in train.columns:
         is_str = train[col].dtype == object or pd.api.types.is_string_dtype(train[col])
@@ -105,8 +105,8 @@ def plot_column_table(train):
     save("01_列の一覧.png")
 
 
-# 01-1-3: 数値列ごとに、件数の積み上げ(上段)と値ごとの購入率(下段)を描く
 def plot_numeric_distribution_and_rate(train, y, num_cols):
+    """01-1-3: 数値列ごとの件数(上段)と購入率(下段)を描く。"""
     overall_rate = y.mean()
     fig, axes = plt.subplots(2, len(num_cols), figsize=(22, 7.5))
     rates = {}
@@ -135,8 +135,8 @@ def plot_numeric_distribution_and_rate(train, y, num_cols):
     save("02_数値列の分布と購入率.png")
 
 
-# 01-1-4: カテゴリ列ごとに、件数の積み上げ(上段)と値ごとの購入率(下段)を描く
 def plot_categorical_count_and_rate(train, y, cat_cols):
+    """01-1-4: カテゴリ列ごとの件数(上段)と購入率(下段)を描く。"""
     overall_rate = y.mean()
     color_no, color_yes = sns.color_palette("viridis", 2)
     fig, axes = plt.subplots(2, len(cat_cols), figsize=(20, 7))
@@ -166,8 +166,8 @@ def plot_categorical_count_and_rate(train, y, cat_cols):
     save("03_カテゴリ列の件数と購入率.png")
 
 
-# 01-1-8: train と test の分布を重ねて比べる
 def plot_train_test_distribution(tr, te, num_cols, cat_cols):
+    """01-1-8: train と test の分布を重ねて比べる。"""
     low_card = [c for c in num_cols if tr[c].nunique() <= 50]
     cols = num_cols + cat_cols
     n_cols = 4
@@ -189,8 +189,8 @@ def plot_train_test_distribution(tr, te, num_cols, cat_cols):
     save("04_trainとtestの分布比較.png")
 
 
-# 2列の関連の強さを 0〜1 で返す(Cramér's V。カテゴリ列どうしでも使える)
 def cramers_v(a, b):
+    """2 列の関連の強さ(Cramér's V)を 0〜1 で返す。カテゴリ列どうしでも使える。"""
     table = pd.crosstab(a, b)
     if min(table.shape) < 2:
         return np.nan
@@ -198,8 +198,8 @@ def cramers_v(a, b):
     return np.sqrt((chi2 / table.to_numpy().sum()) / (min(table.shape) - 1))
 
 
-# 01-2-1: Spearman 相関(数値列 + 目的変数)と Cramér's V(全列)を並べる
 def plot_correlation_heatmaps(train, y, num_cols, cat_cols):
+    """01-2-1: Spearman 相関(数値列 + 目的変数)と Cramér's V(全列)を並べて描く。"""
     # Cramér's V 用に、値の細かい列は10分位に区切る
     binned = {c: (train[c] if train[c].nunique() <= 20 else pd.qcut(train[c], 10, duplicates="drop").astype(str))
               for c in num_cols}
@@ -227,8 +227,8 @@ def plot_correlation_heatmaps(train, y, num_cols, cat_cols):
     save("05_相関ヒートマップ.png")
 
 
-# 01-2-2: 関係の強い列の組(充電環境のクラスタ)を、X の値ごとの Y の割合で描く
 def plot_charging_cluster(train):
+    """01-2-2: 関係の強い充電環境の列の組を、X の値ごとの Y の割合で描く。"""
     pairs = [
         ("Charging_Stations_Near_Work", "City_Type"),
         ("Charging_Stations_Near_Home", "City_Type"),
@@ -255,8 +255,8 @@ def plot_charging_cluster(train):
     save("06_充電環境のクラスタ.png")
 
 
-# 01-2-2: 自宅充電の可否ごとに、自宅近くのスタンド数と購入の log-odds を描く
 def plot_home_charging_interaction(train, y):
+    """01-2-2: 自宅充電の可否ごとに、自宅近くのスタンド数と購入の log-odds を描く。"""
     fig, ax = plt.subplots(figsize=(7, 4.5))
     for can_charge in ["No", "Yes"]:
         subset = train["Home_Charging_Possible"] == can_charge
@@ -269,8 +269,8 @@ def plot_home_charging_interaction(train, y):
     save("07_自宅充電と自宅スタンド数の交互作用.png")
 
 
-# 01-2-3: 各説明変数の値ごとに「補助金ありの割合」を描く
 def plot_subsidy_share(train, num_cols, cat_cols):
+    """01-2-3: 各説明変数の値ごとに、補助金ありの割合を描く。"""
     subsidy = (train["Subsidy_Available"] == "Yes").astype(int)
     other_cols = [c for c in num_cols + cat_cols if c != "Subsidy_Available"]
     fig, axes = plt.subplots(2, 6, figsize=(22, 7), sharey=True)
@@ -292,8 +292,8 @@ def plot_subsidy_share(train, num_cols, cat_cols):
     save("08_補助金ありの割合.png")
 
 
-# 01-2-3: 補助金あり/なしで分けた購入率(上段)と、補助金の効果の大きさ(下段)を描く
 def plot_subsidy_effect(train, y):
+    """01-2-3: 補助金の有無で分けた購入率(上段)と、補助金の効果の大きさ(下段)を描く。"""
     min_buyers = 20   # どちらかの群の購入者がこれ未満の水準は、log-odds が不安定なので除外する
     check_cols = ["Environmental_Concern_Level", "Annual_Income_USD", "Range_Anxiety_Level",
                   "Home_Charging_Possible", "City_Type", "Age"]
@@ -331,8 +331,8 @@ def plot_subsidy_effect(train, y):
     save("09_補助金の効き方.png")
 
 
-# 01-2-4: 収入の5分位ごとの log-odds を、年齢帯・環境意識レベル別に描く
 def plot_income_combinations(train, y):
+    """01-2-4: 収入の 5 分位ごとの log-odds を、年齢帯・環境意識レベル別に描く。"""
     age_band = pd.cut(train["Age"], [0, 30, 40, 50, 60, 100], labels=["~30歳", "31-40", "41-50", "51-60", "61歳~"])
     income_band = pd.qcut(train["Annual_Income_USD"], 5, labels=["最低20%", "下位40%", "中位", "上位40%", "最高20%"])
     fig, axes = plt.subplots(1, 2, figsize=(14, 4.5))
@@ -349,8 +349,8 @@ def plot_income_combinations(train, y):
     save("10_収入と年齢・環境意識の組み合わせ.png")
 
 
-# データを読み、概要を表示してから EDA の図をすべて保存する
 def main():
+    """データの概要を表示し、EDA の図をすべて保存する。"""
     os.makedirs(SAVE_DIR, exist_ok=True)
     train = pd.read_csv("data/train.csv")
     test = pd.read_csv("data/test.csv")

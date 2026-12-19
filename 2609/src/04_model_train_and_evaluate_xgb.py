@@ -30,8 +30,8 @@ from common import ID, encode_target, load_data, make_folds, save_importance, sa
 fe = importlib.import_module("03_feature_engineering_xgb")
 
 
-# fold によらない部分(生の列・digit・Count)と、Target Encoding のキーの整数コードを作る
 def prepare(train: pd.DataFrame, test: pd.DataFrame):
+    """fold によらない列(生の列・digit・Count)と、Target Encoding のキーの整数コードを作る。"""
     cols = fe.ALL_COLS
     X, X_test = train[cols].copy(), test[cols].copy()
     X, X_test = fe.add_digit_features(X, X_test, train, test, cols=fe.DIGIT_COLS)
@@ -46,8 +46,8 @@ def prepare(train: pd.DataFrame, test: pd.DataFrame):
     return X, X_test, codes, plan
 
 
-# 1 つの fold の学習行・検証行・test の行列を作る(Target Encoding は学習行だけで作る)
 def fold_matrices(prep, y, tr_idx, va_idx):
+    """1 つの fold の行列(学習行・検証行・test)を作る。Target Encoding は学習行だけで作る。"""
     X, X_test, (c_tr, c_te, ncats), plan = prep
     te_tr, te_va, te_te = fe.fit_apply_te_cv_nested_plan(c_tr, c_te, ncats, y, plan, tr_idx, va_idx)
     X_tr = pd.concat([X.iloc[tr_idx].reset_index(drop=True), te_tr.reset_index(drop=True)], axis=1)
@@ -56,8 +56,8 @@ def fold_matrices(prep, y, tr_idx, va_idx):
     return X_tr, X_va, X_te
 
 
-# コマンドライン引数の定義を作る
 def build_parser():
+    """コマンドライン引数を定義する。"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--folds", type=int, default=5, help="実際に学習する fold 数(分け方は常に 5)")
     ap.add_argument("--sample", type=float, default=1.0, help="スクリーニング用に train を割合で間引く")
@@ -76,9 +76,8 @@ def build_parser():
     return ap
 
 
-# 引数のとおりに設定した、学習前の XGBoost を作る
 def make_model(args):
-    """feature_importance.py からも使う。"""
+    """引数のとおりに設定した、学習前の XGBoost を返す。feature_importance.py からも使う。"""
     params = dict(random_state=42, tree_method="hist", n_jobs=args.n_jobs)
     if args.max_bin is not None:
         params["max_bin"] = args.max_bin
@@ -100,8 +99,8 @@ def make_model(args):
     return XGBClassifier(**params)
 
 
-# XGBoost を 5-fold で学習・評価し、成果物を保存する
 def main():
+    """XGBoost を 5-fold で学習・評価し、成果物を保存する。"""
     args = build_parser().parse_args()
     train, test = load_data()
     if args.sample < 1.0:

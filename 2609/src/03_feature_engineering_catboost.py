@@ -33,14 +33,13 @@ HIGHCARD_NUM_COLS = ["Annual_Income_USD", "Daily_Commute_km"]
 DIGIT_KS = list(range(-4, 4))  # 10^-4 .. 10^3
 
 
-# 数値列を桁ごとの列(digit features)にばらして追加する
 def add_digits(
     df: pd.DataFrame, cols: list[str] | None = None, ks: list[int] | None = None
 ) -> list[str]:
-    """数値列ごとに、桁 k の数字 `(x // 10**k) % 10` を int8 の列として df に追加し、列名を返す。
+    """数値列を桁ごとの列(digit features)にして df に追加し、列名を返す。
 
-    1 万倍して整数にしてから計算する(小数の誤差で桁がずれないように)。
-    `cast_to_str`(catify)で数値が文字列になる前に呼ぶこと。
+    小数の誤差で桁がずれないよう、1 万倍して整数にしてから計算する。
+    `cast_to_str` で文字列になる前に呼ぶこと。
     """
     cols = NUMERIC_COLS if cols is None else cols
     ks = DIGIT_KS if ks is None else ks
@@ -55,8 +54,8 @@ def add_digits(
     return new
 
 
-# すべてのフレームで値が一定の列を落とし、残った列名を返す
 def drop_constant(frames: list[pd.DataFrame], cols: list[str]) -> list[str]:
+    """すべてのフレームで値が一定の列を落とし、残った列名を返す。"""
     kept: list[str] = []
     for col in cols:
         if any(frame[col].nunique(dropna=False) > 1 for frame in frames):
@@ -79,9 +78,8 @@ SMOOTH_KEY_SPECS = [
 ]
 
 
-# 年収・通勤距離を粗く丸めたキー(Smooth Keys)を追加する
 def add_smooth_keys(df: pd.DataFrame, specs=None) -> list[str]:
-    """df に列を追加し、列名を返す。Target Encoding のキーとして使う。"""
+    """年収・通勤距離を粗く丸めたキー(Smooth Keys)を df に追加し、列名を返す。"""
     new: list[str] = []
     for name, src, scale in (SMOOTH_KEY_SPECS if specs is None else specs):
         x = pd.to_numeric(df[src], errors="coerce").fillna(0.0)
@@ -94,20 +92,18 @@ def add_smooth_keys(df: pd.DataFrame, specs=None) -> list[str]:
 # 3. Target Encoding(fold の学習行だけで作る)
 # ---------------------------------------------------------------------------
 
-# キーごとの購入者数と行数を集計する
 def _te_agg(keys: pd.Series, y: np.ndarray) -> pd.DataFrame:
-    """平滑化の強さによらない部分なので、1 度だけ計算して使い回す。"""
+    """キーごとの購入者数と行数を集計する。平滑化の強さによらないので使い回す。"""
     return pd.DataFrame({"k": keys.to_numpy(), "y": y}).groupby("k")["y"].agg(
         ["sum", "count"]
     )
 
 
-# 平滑化の強さを列名用の文字列にする
 def _smooth_tag(smooth: float) -> str:
+    """平滑化の強さを列名用の文字列にする。"""
     return f"{smooth:g}".replace(".", "p")
 
 
-# fold 内で Out-of-Fold の Target Encoding を作って追加する
 def target_encode(
     tr: pd.DataFrame,
     va: pd.DataFrame,
@@ -121,12 +117,11 @@ def target_encode(
     drop_source: bool = False,
     always_tag: bool = False,
 ) -> list[str]:
-    """Target Encoding の列を追加し、作った列名を返す。
+    """fold 内で Target Encoding の列を作って 3 つのフレームに追加し、列名を返す。
 
-    tr には内側の分割で自分を含まない行の集計から作った値、va・te には tr 全体から作った値が入る。
-    例外は寄せる先の全体の平均(prior)で、これだけは tr 全体から計算する。
-    `smooths` に複数の強さを渡すと、強さごとに 1 列ずつ作る(集計は使い回す)。
-    3 つのフレームはその場で書き換える。
+    tr は自分を含まない行の集計(Out-of-Fold)、va・te は tr 全体の集計から作る。
+    例外は寄せる先の全体平均(prior)で、tr 全体から計算する。
+    `smooths` に複数の強さを渡すと、強さごとに 1 列ずつ作る。
     """
     levels = [smooth] if not smooths else list(smooths)
     prior = float(y_tr.mean())
@@ -176,8 +171,8 @@ def target_encode(
 # 4. catify(値の種類が少ない数値列をカテゴリにする)
 # ---------------------------------------------------------------------------
 
-# 列を文字列にして cat_features に渡せる形にする(catify)
 def cast_to_str(frames: list[pd.DataFrame], cols: list[str]) -> None:
+    """列を文字列にして、cat_features に渡せる形にする(catify)。"""
     for frame in frames:
         for col in cols:
             frame[col] = frame[col].astype(str)
@@ -193,21 +188,19 @@ DIGIT_COLS = HIGHCARD_NUM_COLS + ["Number_of_Cars_Owned", "Environmental_Concern
 PROD_SMOOTH_KEY_SPECS = [spec for spec in SMOOTH_KEY_SPECS if spec[0] != "sk_inc_1"]
 
 
-# 本番で作る Target Encoding の (キー, 平滑化) の一覧を返す。この順番がそのまま列の並び順になる
 def te_plan(smooth_key_names):
-    """数値列の順(値の種類が多い2列は平滑化3種、少ない5列は 20 だけ)→ Smooth Keys 3本(3種)。
+    """本番で作る Target Encoding の (キー, 平滑化) の一覧を返す。
 
-    カテゴリ列には作らない(CatBoost は cat_features の購入率を内部で計算している)。
-    列の並び順は学習結果に影響する(列ごとのビン数の指定が列の位置で決まる)ので変えないこと。
+    カテゴリ列には作らない(CatBoost が cat_features の購入率を内部で計算するため)。
+    この順番が列の並び順になり、学習結果に影響する(ビン数を列の位置で指定する)ので変えないこと。
     """
     plan = [(c, TRIPLE_SMOOTHS if c in HIGHCARD_NUM_COLS else [20.0]) for c in NUMERIC_COLS]
     plan += [(k, TRIPLE_SMOOTHS) for k in smooth_key_names]
     return plan
 
 
-# キーごとに平滑化を変えて、fold 内で Out-of-Fold の Target Encoding を作って追加する(plan の順)
 def target_encode_plan(tr, va, te, y_tr, plan, n_inner: int = 5, seed: int = 42) -> list[str]:
-    """te_plan() のとおりに Target Encoding を作る。値は target_encode と同じ(キーごとに独立に計算するため)。"""
+    """te_plan() の順に Target Encoding を作る。値は target_encode と同じ。"""
     new: list[str] = []
     for col, smooths in plan:
         new += target_encode(tr, va, te, y_tr, [col], smooths=list(smooths), n_inner=n_inner, seed=seed,
