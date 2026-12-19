@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import os
 import time
 
 import numpy as np
@@ -28,7 +27,7 @@ import pandas as pd
 from lightgbm import LGBMClassifier
 from sklearn.metrics import roc_auc_score
 
-from common import ID, N_SPLITS, SEED, TARGET, encode_target, load_data, make_folds
+from common import ID, N_SPLITS, SEED, encode_target, load_data, make_folds, save_importance, save_predictions
 
 fe = importlib.import_module("03_feature_engineering_lgbm")
 
@@ -157,28 +156,9 @@ def main():
           flush=True)
 
     if args.save:
-        tag = args.tag
-        for d in ("submit", "oof", "importance"):
-            os.makedirs(d, exist_ok=True)
-        np.save(f"oof/oof_{tag}.npy", oof)
-        np.save(f"oof/pred_{tag}.npy", test_pred)
-        pd.DataFrame({ID: test[ID], TARGET: test_pred}).to_csv(f"submit/submission_{tag}.csv", index=False)
-
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-
-        imp = pd.Series(importance / n_used, index=feat_names).sort_values(ascending=True)
-        top = imp.tail(40)
-        fig, ax = plt.subplots(figsize=(10, max(6, 0.28 * len(top))))
-        ax.barh(top.index, top.to_numpy(), color="#2f7ed8")
-        ax.set_xlabel("mean split importance")
-        ax.set_title(f"LightGBM feature importance (OOF AUC {auc:.5f})")
-        fig.tight_layout()
-        fig.savefig(f"importance/importance_{tag}.png", dpi=130)
-        plt.close(fig)
-        imp.sort_values(ascending=False).to_csv(f"importance/importance_{tag}.csv")
-        print(f"saved submit/submission_{tag}.csv, oof/oof_{tag}.npy, oof/pred_{tag}.npy, importance/importance_{tag}.png")
+        save_predictions(args.tag, test[ID], oof, test_pred)
+        save_importance(args.tag, feat_names, importance / n_used,
+                        title=f"LightGBM feature importance (OOF AUC {auc:.6f})", xlabel="split count (fold mean)")
 
 
 if __name__ == "__main__":

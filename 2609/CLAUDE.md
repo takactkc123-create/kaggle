@@ -66,7 +66,7 @@ Kaggle コンペ [Playground Series - Season 6, Episode 9](https://www.kaggle.co
 **ファイル名の先頭の番号が工程の順番**(一覧は README「ソースコード・Notebooks」)。
 
 - CV は **StratifiedKFold(n_splits=5, shuffle=True, random_state=42)** で全モデル統一。**変更禁止**。分け方は `src/common.py` の `make_folds()` だけで作る
-- 目的変数・列の一覧・データの読み込みも `src/common.py` に置き、各ファイルに書き写さない。`01_eda.py` と `02_baseline_*.py` は、1 ファイルで読めるように例外とする
+- 目的変数・列の一覧・データの読み込み・結果の保存も `src/common.py` に置き、各ファイルに書き写さない。`01_eda.py` と `02_baseline_*.py` は、1 ファイルで読めるように例外とする
 - `03_<model>` には本番で使う関数だけを置き、作る列は各モデルの `te_plan()` などにまとめる
 - 不採用の関数は `03_feature_engineering_AllCatalog.py` の「不採用(記録)」に、名前の末尾にモデル名を付けて移す。
   採否は同じファイルの **`FUNC_STATUS`**(〇23 / ✖33 / 補助3)が持つ。`verify_status()` が `docs/features_*.json` と突き合わせて矛盾を検出する

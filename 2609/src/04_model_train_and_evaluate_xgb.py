@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import os
 import time
 
 import numpy as np
@@ -26,7 +25,7 @@ import pandas as pd
 from sklearn.metrics import roc_auc_score
 from xgboost import XGBClassifier
 
-from common import ID, TARGET, encode_target, load_data, make_folds
+from common import ID, encode_target, load_data, make_folds, save_importance, save_predictions
 
 fe = importlib.import_module("03_feature_engineering_xgb")
 
@@ -127,33 +126,11 @@ def run_cv(args):
           f"sample={args.sample}){tag}", flush=True)
 
     if args.save:
-        save_artifacts(test, oof, test_pred, importances, feat_names, auc, args.out_suffix)
+        name = f"xgb{args.out_suffix}"
+        save_predictions(name, test[ID], oof, test_pred)
+        save_importance(name, feat_names, importances,
+                        title=f"XGBoost feature importance (OOF AUC {auc:.6f})", xlabel="gain (fold mean)")
     return auc
-
-
-# OOF・test 予測・提出ファイル・重要度の図を保存する
-def save_artifacts(test, oof, test_pred, importances, feat_names, auc, suffix=""):
-    for d in ("submit", "oof", "importance"):
-        os.makedirs(d, exist_ok=True)
-    pd.DataFrame({ID: test[ID], TARGET: test_pred}).to_csv(f"submit/submission_xgb{suffix}.csv", index=False)
-    np.save(f"oof/oof_xgb{suffix}.npy", oof)
-    np.save(f"oof/pred_xgb{suffix}.npy", test_pred)
-
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    imp = pd.Series(importances, index=feat_names).sort_values(ascending=False)
-    top = imp.head(30)[::-1]
-    fig, ax = plt.subplots(figsize=(9, max(5, 0.32 * len(top))))
-    ax.barh(top.index, top.values, color="#2b6cb0")
-    ax.set_title(f"XGBoost feature importance (OOF AUC {auc:.5f})")
-    ax.set_xlabel("gain-based importance (fold mean)")
-    fig.tight_layout()
-    fig.savefig(f"importance/importance_xgb{suffix}.png", dpi=130)
-    plt.close(fig)
-    print(f"saved: submit/submission_xgb{suffix}.csv, oof/oof_xgb{suffix}.npy, "
-          f"oof/pred_xgb{suffix}.npy, importance/importance_xgb{suffix}.png", flush=True)
 
 
 # 引数を読み、学習・評価・保存を行う

@@ -39,7 +39,7 @@ from sklearn.preprocessing import TargetEncoder
 
 import importlib
 
-from common import ID, ROOT, TARGET, encode_target, load_data, make_folds
+from common import ID, ROOT, TARGET, encode_target, load_data, make_folds, save_predictions
 
 _fe_realmlp = importlib.import_module("03_feature_engineering_realmlp")
 build_features = _fe_realmlp.build_features
@@ -700,15 +700,7 @@ def main():
         print("(部分実行のため成果物は保存しません)")
         return
 
-    tag = args.tag
-    os.makedirs(os.path.join(ROOT, "oof"), exist_ok=True)
-    os.makedirs(os.path.join(ROOT, "submit"), exist_ok=True)
-    np.save(os.path.join(ROOT, "oof", f"oof_{tag}.npy"), oof_preds)
-    np.save(os.path.join(ROOT, "oof", f"pred_{tag}.npy"), test_preds)
-    pd.DataFrame({ID: test_id, TARGET: test_preds}).to_csv(
-        os.path.join(ROOT, "submit", f"submission_{tag}.csv"), index=False
-    )
-    print(f"saved: oof/oof_{tag}.npy, oof/pred_{tag}.npy, submit/submission_{tag}.csv")
+    save_predictions(args.tag, test_id, oof_preds, test_preds)
 
     # ── 他モデルとの相関 (アンサンブル価値の確認) ─────────────────────────
     from scipy.stats import spearmanr

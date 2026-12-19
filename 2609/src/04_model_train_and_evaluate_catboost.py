@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import os
 import time
 
 import numpy as np
@@ -24,7 +23,7 @@ import pandas as pd
 from catboost import CatBoostClassifier
 from sklearn.metrics import roc_auc_score
 
-from common import ID, TARGET, encode_target, load_data, make_folds
+from common import ID, encode_target, load_data, make_folds, save_importance, save_predictions
 
 fe = importlib.import_module("03_feature_engineering_catboost")
 
@@ -159,29 +158,11 @@ def main() -> None:
           f"{time.time() - t0:.0f}s")
 
     if args.save:
-        for d in ("submit", "oof", "importance"):
-            os.makedirs(d, exist_ok=True)
-        pd.DataFrame({ID: test[ID], TARGET: test_pred}).to_csv(
-            f"submit/submission_catboost{args.out_suffix}.csv", index=False)
-        np.save(f"oof/oof_catboost{args.out_suffix}.npy", oof_pred)
-        np.save(f"oof/pred_catboost{args.out_suffix}.npy", test_pred)
-
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-
-        imp = importances / len(splits)
-        order = np.argsort(imp)
-        names = [used_features[i] for i in order]
-        fig, ax = plt.subplots(figsize=(9, max(5, 0.28 * len(names))))
-        ax.barh(range(len(names)), imp[order], color="#2a9d8f")
-        ax.set_yticks(range(len(names)))
-        ax.set_yticklabels(names, fontsize=8)
-        ax.set_xlabel("CatBoost feature importance")
-        ax.set_title(f"CatBoost importance (OOF AUC {oof_auc:.5f})")
-        fig.tight_layout()
-        fig.savefig(f"importance/importance_catboost{args.out_suffix}.png", dpi=130)
-        print("saved submit/oof/importance artifacts")
+        name = f"catboost{args.out_suffix}"
+        save_predictions(name, test[ID], oof_pred, test_pred)
+        save_importance(name, used_features, importances / len(splits),
+                        title=f"CatBoost feature importance (OOF AUC {oof_auc:.6f})",
+                        xlabel="PredictionValuesChange (fold mean)")
 
 
 if __name__ == "__main__":

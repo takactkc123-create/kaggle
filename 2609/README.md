@@ -61,7 +61,7 @@ EV(電気自動車)を購入するか(`Will_Buy_EV`: Yes/No)を予測する二�
 | ⑤ | Hyperparameter Tuning(ハイパーパラメータ調整) | 04 のパラメータ設定値を探索し、スコア向上のベストパラメータを決定する工程 | `05_hyperparameter_tuning` | `docs/hyperparameter_tuning_results.csv` |
 | ⑥ | Ensemble(アンサンブル) | 複数のモデルを組み合わせ、単体モデルより高い精度を出すための工程 | 本番: `06_ensemble_hill_climbing.py`<br>説明: `06_ensemble.ipynb` | `submit/submission_ensemble.csv` |
 | ⑦ | Paired DeLong Test(対応のある DeLong 検定) | 特徴量エンジニアリング等、データを加工した際の AUC の差が偶然かを判定し、採用するか否かを決める工程 | 本番: `07_compare_predictions.py`<br>説明: `06_ensemble.ipynb` に含む | 採否判定のみ |
-| — | 補助 | 全モデル共通の列の一覧・データの読み込み・fold の分け方 | 本番: `common.py` | — |
+| — | 補助 | 全モデル共通の列の一覧・データの読み込み・fold の分け方・結果の保存 | 本番: `common.py` | — |
 | — | 補助 | 関数の採否表(`FUNC_STATUS`)、列名の JSON 出力、不採用の関数の記録。学習には関わらない | 本番: `03_feature_engineering_AllCatalog.py`<br>説明: `03_feature_engineering.ipynb` の 03-7 章 | — |
 | — | 補助 | Feature Importance(特徴量の重要度)の上位の列。本番の成果物には書き込まない | 本番: `feature_importance.py`<br>説明: `04_model_train_and_evaluate.ipynb` の 04-7 章 | — |
 
@@ -217,7 +217,7 @@ kaggle/                                  # リポジトリのルート(コンペ
     ├── CLAUDE.md                        # Claude Code への方針・規約
     ├── pyproject.toml / uv.lock / .python-version   # 環境(ライブラリの版を固定)
     ├── src/                             # 本番パイプライン
-    │   ├── common.py                    # 全モデル共通の列の一覧・データの読み込み・fold の分け方
+    │   ├── common.py                    # 全モデル共通の列の一覧・データの読み込み・fold の分け方・結果の保存
     │   ├── 01_eda.py
     │   ├── 02_baseline_<model>.py
     │   ├── 03_feature_engineering_<model>.py   # 本番で使う特徴量の関数
